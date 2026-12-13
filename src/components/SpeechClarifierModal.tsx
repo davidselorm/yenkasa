@@ -8,17 +8,27 @@ import {
   AlertCircle,
   RotateCcw,
   Sparkles,
-  ChevronDown
+  ChevronDown,
+  Loader2
 } from 'lucide-react';
-import { AccessibilitySettings, GhanaianLanguage, TTSConfig } from '../types';
+import { StandardIcon } from './StandardIcon';
+import { AACTile, AccessibilitySettings, GhanaianLanguage, TTSConfig } from '../types';
 import { INITIAL_AAC_VOCABULARY } from '../data/aacVocabulary';
 import { SUPPORTED_LANGUAGES } from '../data/languages';
-import { speechRepairASR, RepairResult, AcousticFrame } from '../services/speechRepairASR';
+import {
+  speechRepairASR,
+  RepairResult,
+  RepairCandidate,
+  AcousticFrame,
+  ASRServerStatus
+} from '../services/speechRepairASR';
+import { startWavCaptureSession, MicRecordingSession } from '../services/wavRecorder';
 import { audioEngine } from '../services/audioEngine';
 
 interface SpeechClarifierViewProps {
   currentLanguage: GhanaianLanguage;
   ttsConfig: TTSConfig;
+  allTiles: AACTile[];
   theme: AccessibilitySettings['theme'];
 }
 
@@ -27,13 +37,16 @@ const CALIBRATION_TARGET_IDS = ['greet-yes', 'greet-no', 'greet-thank-you', 'foo
 export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
   currentLanguage,
   ttsConfig,
+  allTiles,
   theme
 }) => {
   const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [repairResult, setRepairResult] = useState<RepairResult | null>(null);
   const [calibrationStep, setCalibrationStep] = useState<number>(0);
   const [isCalibrating, setIsCalibrating] = useState(false);
   const [isCalibrationTrayOpen, setIsCalibrationTrayOpen] = useState(false);
+  const [asrStatus, setAsrStatus] = useState<ASRServerStatus | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
     type: 'info' | 'error' | 'success';
     text: string;
@@ -47,10 +60,11 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
     zeroCrossingRate: 0
   });
 
+  const sessionRef = useRef<MicRecordingSession | null>(null);
   const animationFrameRef = useRef<number | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
   const recordingStartTimeRef = useRef<number>(0);
   const capturedFramesRef = useRef<AcousticFrame[]>([]);
+  const asrAbortRef = useRef<AbortController | null>(null);
 
   const isYellow = theme === 'high-contrast-yellow';
   const langName =
@@ -65,32 +79,44 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
     });
   }, [currentLanguage]);
 
-  const stopRecordingResources = useCallback(() => {
-    speechRepairASR.stopListening();
-    analyserRef.current = null;
+  useEffect(() => {
+    void speechRepairASR.getServerStatus().then(setAsrStatus);
+  }, []);
+
+  const stopAnimLoop = useCallback(() => {
     if (animationFrameRef.current !== null) {
       cancelAnimationFrame(animationFrameRef.current);
       animationFrameRef.current = null;
     }
-    setIsRecording(false);
   }, []);
 
   useEffect(() => {
     return () => {
-      stopRecordingResources();
+      stopAnimLoop();
+      sessionRef.current?.abort();
+      sessionRef.current = null;
+      asrAbortRef.current?.abort();
+      asrAbortRef.current = null;
     };
-  }, [stopRecordingResources]);
+  }, [stopAnimLoop]);
 
   const sampleLoop = useCallback(() => {
-    if (!analyserRef.current) return;
-    const bufferLength = analyserRef.current.frequencyBinCount;
+    const analyser = sessionRef.current?.analyser;
+    if (!analyser) return;
+
+    const bufferLength = analyser.frequencyBinCount;
     const dataArray = new Uint8Array(bufferLength);
     const timeArray = new Float32Array(bufferLength);
 
-    analyserRef.current.getByteFrequencyData(dataArray);
-    analyserRef.current.getFloatTimeDomainData(timeArray);
+    analyser.getByteFrequencyData(dataArray);
+    analyser.getFloatTimeDomainData(timeArray);
 
-    const frame = speechRepairASR.extractAcousticFeatures(timeArray, dataArray, 16);
+    const frame = speechRepairASR.extractAcousticFeatures(
+      timeArray,
+      dataArray,
+      16,
+      analyser.context.sampleRate
+    );
     capturedFramesRef.current.push({
       energy: frame.energy,
       spectralCentroid: frame.spectralCentroid,
@@ -107,11 +133,25 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
     animationFrameRef.current = requestAnimationFrame(sampleLoop);
   }, []);
 
+  const speakClarifiedSelection = useCallback(
+    (text: string, english: string, phonetic?: string, recordedAudioDataUrl?: string) => {
+      if (recordedAudioDataUrl) {
+        void audioEngine.playAudioUrl(recordedAudioDataUrl, ttsConfig.volume);
+      } else {
+        void audioEngine.speak(text, currentLanguage, ttsConfig, english, phonetic);
+      }
+    },
+    [currentLanguage, ttsConfig]
+  );
+
   const handleStartCapture = async () => {
+    if (isTranscribing) return;
     setStatusMessage(null);
+    asrAbortRef.current?.abort();
+
     try {
-      const analyser = await speechRepairASR.startListening();
-      analyserRef.current = analyser;
+      const session = await startWavCaptureSession();
+      sessionRef.current = session;
       capturedFramesRef.current = [];
       recordingStartTimeRef.current = Date.now();
       setIsRecording(true);
@@ -126,25 +166,19 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
     }
   };
 
-  const handleStopCapture = () => {
-    if (!isRecording) return;
-    const durationMs = Math.max(100, Date.now() - recordingStartTimeRef.current);
+  const handleStopCapture = async () => {
+    if (!isRecording || !sessionRef.current) return;
+    const durationMs = Math.max(120, Date.now() - recordingStartTimeRef.current);
 
-    if (capturedFramesRef.current.length === 0 && analyserRef.current) {
-      const bufferLength = analyserRef.current.frequencyBinCount;
-      const dataArray = new Uint8Array(bufferLength);
-      const timeArray = new Float32Array(bufferLength);
-      analyserRef.current.getByteFrequencyData(dataArray);
-      analyserRef.current.getFloatTimeDomainData(timeArray);
-      capturedFramesRef.current.push(
-        speechRepairASR.extractAcousticFeatures(timeArray, dataArray, durationMs)
-      );
-    }
+    stopAnimLoop();
+    const activeSession = sessionRef.current;
+    sessionRef.current = null;
+    setIsRecording(false);
 
+    const wavBlob = await activeSession.stop();
     const aggregated = speechRepairASR.aggregateFeatures(capturedFramesRef.current, durationMs);
-    stopRecordingResources();
 
-    if (aggregated.energy < 0.015) {
+    if (aggregated.energy < 0.012 && wavBlob.size < 4000) {
       setStatusMessage({
         type: 'info',
         text: 'Audio was very quiet. Try speaking a bit closer to the microphone.'
@@ -171,17 +205,59 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
           text: 'Calibration complete — your personal vocal profile is active.'
         });
       }
-    } else {
-      const result = speechRepairASR.repairSpeech(aggregated, currentLanguage);
-      setRepairResult(result);
-      void audioEngine.speak(
-        result.matchedText,
-        currentLanguage,
-        ttsConfig,
-        result.english,
-        result.phonetic
-      );
+      return;
     }
+
+    setIsTranscribing(true);
+    const controller = new AbortController();
+    asrAbortRef.current = controller;
+
+    try {
+      const result = await speechRepairASR.repairFromAudioAndFeatures(
+        wavBlob,
+        aggregated,
+        currentLanguage,
+        allTiles,
+        controller.signal
+      );
+
+      if (controller.signal.aborted) return;
+
+      setRepairResult(result);
+      speakClarifiedSelection(
+        result.matchedText,
+        result.english,
+        result.phonetic,
+        result.recordedAudioDataUrl
+      );
+    } finally {
+      if (asrAbortRef.current === controller) {
+        asrAbortRef.current = null;
+      }
+      setIsTranscribing(false);
+    }
+  };
+
+  const handlePickCandidate = (candidate: RepairCandidate) => {
+    setRepairResult(prev =>
+      prev
+        ? {
+            ...prev,
+            matchedId: candidate.tileId,
+            matchedText: candidate.text,
+            english: candidate.english,
+            phonetic: candidate.phonetic,
+            recordedAudioDataUrl: candidate.recordedAudioDataUrl,
+            confidence: candidate.score
+          }
+        : prev
+    );
+    speakClarifiedSelection(
+      candidate.text,
+      candidate.english,
+      candidate.phonetic,
+      candidate.recordedAudioDataUrl
+    );
   };
 
   const handleResetCalibration = () => {
@@ -194,19 +270,28 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
 
   const orbScale = isRecording ? 1 + Math.min(0.45, liveAcoustics.energy * 0.6) : 1;
 
+  const engineLabel = asrStatus?.khayaConfigured
+    ? 'Khaya Ghanaian ASR'
+    : 'Abena Ghanaian ASR';
+
+  const alternateCandidates = useMemo(() => {
+    if (!repairResult) return [];
+    return repairResult.candidates.filter(c => c.tileId !== repairResult.matchedId).slice(0, 2);
+  }, [repairResult]);
+
   return (
     <div className="max-w-2xl mx-auto space-y-8 py-2">
       {/* Minimal Editorial Header */}
       <div className="text-center space-y-2">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.2em] text-amber-700 dark:text-amber-400 hc-muted">
           <Sparkles className="w-3.5 h-3.5" />
-          <span>Kasa-Clarifier · {langName}</span>
+          <span>Kasa-Clarifier · {langName} · {engineLabel}</span>
         </span>
         <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight">
           Speak naturally. We&rsquo;ll clarify it.
         </h1>
         <p className="text-sm text-stone-500 dark:text-stone-400 hc-muted max-w-md mx-auto">
-          Tap the orb to capture slurred or quiet vocal attempts and turn them into clear Ghanaian speech.
+          Captures slurred or quiet Ghanaian speech, transcribes with neural ASR, matches your board, and speaks clearly.
         </p>
       </div>
 
@@ -236,29 +321,37 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
       </AnimatePresence>
 
       {/* Centerpiece: Living Acoustic Orb */}
-      <div className="flex flex-col items-center justify-center py-6 space-y-6">
+      <div className="flex flex-col items-center justify-center py-4 space-y-6">
         <div className="relative flex items-center justify-center w-56 h-56">
-          {/* Outer breathing acoustic aura */}
           <motion.div
             animate={{
-              scale: isRecording ? orbScale * 1.18 : [1, 1.06, 1],
-              opacity: isRecording ? 0.35 + liveAcoustics.energy * 0.4 : [0.15, 0.28, 0.15]
+              scale: isRecording
+                ? orbScale * 1.18
+                : isTranscribing
+                ? [1.02, 1.15, 1.02]
+                : [1, 1.06, 1],
+              opacity: isRecording
+                ? 0.35 + liveAcoustics.energy * 0.4
+                : isTranscribing
+                ? [0.25, 0.5, 0.25]
+                : [0.15, 0.28, 0.15]
             }}
             transition={
               isRecording
                 ? { type: 'spring', stiffness: 280, damping: 20 }
-                : { duration: 4, repeat: Infinity, ease: 'easeInOut' }
+                : { duration: isTranscribing ? 1.4 : 4, repeat: Infinity, ease: 'easeInOut' }
             }
             className={`absolute inset-0 rounded-full blur-2xl pointer-events-none ${
               isYellow
                 ? 'bg-yellow-400'
                 : isRecording
                 ? 'bg-gradient-to-tr from-rose-500 via-amber-500 to-emerald-500'
+                : isTranscribing
+                ? 'bg-gradient-to-tr from-amber-500 via-emerald-500 to-indigo-500'
                 : 'bg-gradient-to-tr from-emerald-600/50 via-amber-500/40 to-emerald-400/50'
             }`}
           />
 
-          {/* Reactive pulse ring */}
           <motion.div
             animate={{
               scale: isRecording ? orbScale * 1.06 : 1,
@@ -274,21 +367,36 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
             }`}
           />
 
-          {/* Tactile Core Trigger */}
           <motion.button
-            whileHover={{ scale: 1.04 }}
-            whileTap={{ scale: 0.94 }}
-            onClick={isRecording ? handleStopCapture : () => void handleStartCapture()}
-            aria-label={isRecording ? 'Stop capture and clarify' : 'Start speech capture'}
-            className={`relative z-10 w-36 h-36 rounded-full flex flex-col items-center justify-center gap-2 shadow-2xl transition-colors ${
+            whileHover={{ scale: isTranscribing ? 1 : 1.04 }}
+            whileTap={{ scale: isTranscribing ? 1 : 0.94 }}
+            disabled={isTranscribing}
+            onClick={isRecording ? () => void handleStopCapture() : () => void handleStartCapture()}
+            aria-label={
+              isTranscribing
+                ? 'Transcribing speech'
+                : isRecording
+                ? 'Stop capture and clarify'
+                : 'Start speech capture'
+            }
+            className={`relative z-10 w-36 h-36 rounded-full flex flex-col items-center justify-center gap-2 shadow-2xl transition-colors disabled:opacity-90 ${
               isYellow
                 ? 'bg-yellow-400 text-black border-4 border-yellow-200'
                 : isRecording
                 ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                : isTranscribing
+                ? 'bg-emerald-800 text-white'
                 : 'bg-[#171512] dark:bg-[#FAF8F4] text-[#FAF8F4] dark:text-[#141210] hover:bg-emerald-900 dark:hover:bg-emerald-300'
             }`}
           >
-            {isRecording ? (
+            {isTranscribing ? (
+              <>
+                <Loader2 className="w-8 h-8 animate-spin" />
+                <span className="text-[11px] font-extrabold uppercase tracking-wider">
+                  Clarifying
+                </span>
+              </>
+            ) : isRecording ? (
               <>
                 <Square className="w-8 h-8 fill-current" />
                 <span className="text-xs font-extrabold uppercase tracking-wider">Stop</span>
@@ -313,6 +421,10 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
                 {calibrationTargets[calibrationStep].label}
               </strong>
             </p>
+          ) : isTranscribing ? (
+            <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+              Recognizing Ghanaian speech &amp; matching across {allTiles.length} cards…
+            </span>
           ) : isRecording ? (
             <motion.div
               initial={{ opacity: 0 }}
@@ -328,14 +440,14 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
           ) : (
             <span className="text-xs font-medium text-stone-400 hc-muted">
               {calibratedCount > 0
-                ? `${calibratedCount} personal vocal samples active`
-                : 'Ready — tap the orb to begin'}
+                ? `Neural ASR + ${calibratedCount} personal voice samples active`
+                : `Ready — matches across all ${allTiles.length} Ghanaian cards`}
             </span>
           )}
         </div>
       </div>
 
-      {/* Spring-Revealed Result Card */}
+      {/* Spring-Revealed Result Card + Top-3 Tap-to-Confirm Candidates */}
       <AnimatePresence>
         {repairResult && (
           <motion.div
@@ -343,23 +455,31 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10 }}
             transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-            className={`hc-panel rounded-[2rem] border p-6 shadow-tactile space-y-4 ${
+            className={`hc-panel rounded-[2rem] border p-6 shadow-tactile space-y-5 ${
               isYellow
                 ? 'bg-black border-2 border-yellow-400'
                 : 'bg-white dark:bg-[#141513] border-emerald-500/30'
             }`}
           >
-            <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center justify-between flex-wrap gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700 dark:text-emerald-400">
                 <CheckCircle2 className="w-4 h-4" />
-                {repairResult.isCalibratedMatch
+                {repairResult.matchSource === 'ghana-asr'
+                  ? `Ghanaian Neural ASR (${repairResult.asrProvider || 'verified'})`
+                  : repairResult.matchSource === 'personal-calibration'
                   ? 'Personal Calibration Match'
-                  : 'Acoustic Heuristic Match'}
+                  : 'Offline Acoustic Estimate'}
               </span>
               <span className="font-mono font-bold text-stone-400 hc-muted">
                 {(repairResult.confidence * 100).toFixed(0)}% match
               </span>
             </div>
+
+            {repairResult.rawTranscript && (
+              <div className="text-xs px-3.5 py-2 rounded-2xl bg-[#FAF8F4] dark:bg-white/[0.04] border border-stone-200/70 dark:border-white/[0.07] text-stone-500 dark:text-stone-400 hc-muted">
+                Heard: <span className="font-semibold text-stone-800 dark:text-stone-200">&ldquo;{repairResult.rawTranscript}&rdquo;</span>
+              </div>
+            )}
 
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
@@ -374,12 +494,11 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
               <motion.button
                 whileTap={{ scale: 0.95 }}
                 onClick={() =>
-                  void audioEngine.speak(
+                  speakClarifiedSelection(
                     repairResult.matchedText,
-                    currentLanguage,
-                    ttsConfig,
                     repairResult.english,
-                    repairResult.phonetic
+                    repairResult.phonetic,
+                    repairResult.recordedAudioDataUrl
                   )
                 }
                 className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold shadow-sm transition ${
@@ -392,6 +511,37 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
                 <span>Replay</span>
               </motion.button>
             </div>
+
+            {/* Tap-to-Confirm Alternate Top Candidates */}
+            {alternateCandidates.length > 0 && (
+              <div className="pt-4 border-t border-stone-200/70 dark:border-white/[0.08] space-y-2.5">
+                <span className="text-[11px] font-bold uppercase tracking-widest text-stone-400 hc-muted block">
+                  Or did you mean? (Tap to speak)
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {alternateCandidates.map(cand => (
+                    <motion.button
+                      key={cand.tileId}
+                      whileTap={{ scale: 0.97 }}
+                      onClick={() => handlePickCandidate(cand)}
+                      className={`text-left px-4 py-3 rounded-2xl border transition flex items-center gap-3 ${
+                        isYellow
+                          ? 'bg-black border-yellow-400 text-yellow-300 hover:bg-yellow-400 hover:text-black'
+                          : 'bg-[#FAF8F4] dark:bg-white/[0.04] border-stone-200/80 dark:border-white/[0.08] hover:border-emerald-600/50'
+                      }`}
+                    >
+                      <StandardIcon name={cand.icon} className="w-4 h-4 shrink-0 opacity-70" />
+                      <div className="min-w-0">
+                        <div className="font-display font-bold text-sm truncate">{cand.text}</div>
+                        <div className="text-[11px] text-stone-500 dark:text-stone-400 hc-muted truncate">
+                          {cand.english}
+                        </div>
+                      </div>
+                    </motion.button>
+                  ))}
+                </div>
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
@@ -409,9 +559,9 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
           className="w-full px-5 py-4 flex items-center justify-between text-left"
         >
           <div>
-            <div className="text-sm font-bold">Personal Voice Calibration</div>
+            <div className="text-sm font-bold">Personal Dysarthria Calibration</div>
             <div className="text-xs text-stone-500 dark:text-stone-400 hc-muted">
-              {calibratedCount} of {calibrationTargets.length} target sounds calibrated
+              {calibratedCount} of {calibrationTargets.length} offline fallback voice patterns saved
             </div>
           </div>
           <ChevronDown
@@ -431,7 +581,7 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
             >
               <div className="p-5 space-y-4">
                 <p className="text-xs text-stone-500 dark:text-stone-400 hc-muted leading-relaxed">
-                  Record 4 short vocal approximations ({calibrationTargets.map(t => t.label).join(', ')}). Yenkasa saves your unique acoustic signature locally so matching adapts to your voice.
+                  Record 4 short vocal approximations ({calibrationTargets.map(t => t.label).join(', ')}). These personalize both online matching and offline speech repair.
                 </p>
 
                 <div className="flex items-center flex-wrap gap-2">

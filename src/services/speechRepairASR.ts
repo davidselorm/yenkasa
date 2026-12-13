@@ -1,4 +1,10 @@
-import { AcousticFeatures, DysarthricSample, DysarthriaProfile, GhanaianLanguage } from '../types';
+import {
+  AACTile,
+  AcousticFeatures,
+  DysarthricSample,
+  DysarthriaProfile,
+  GhanaianLanguage
+} from '../types';
 import { INITIAL_AAC_VOCABULARY } from '../data/aacVocabulary';
 
 export interface AcousticFrame {
@@ -8,13 +14,28 @@ export interface AcousticFrame {
   pitchEstimate: number;
 }
 
+export interface RepairCandidate {
+  tileId: string;
+  text: string;
+  english: string;
+  icon: string;
+  phonetic?: string;
+  recordedAudioDataUrl?: string;
+  score: number; // 0 to 1
+}
+
 export interface RepairResult {
   matchedId: string;
   matchedText: string;
   english: string;
   phonetic?: string;
+  recordedAudioDataUrl?: string;
   confidence: number; // 0 to 1
   isCalibratedMatch: boolean;
+  matchSource: 'ghana-asr' | 'personal-calibration' | 'acoustic-heuristic';
+  rawTranscript?: string;
+  asrProvider?: string;
+  candidates: RepairCandidate[];
   acousticMetrics: {
     energy: number;
     spectralCentroid: number;
@@ -24,14 +45,151 @@ export interface RepairResult {
   repairedAudioReady: boolean;
 }
 
+export interface ASRServerStatus {
+  ok: boolean;
+  khayaConfigured: boolean;
+  groqConfigured: boolean;
+  abenaAvailable: boolean;
+}
+
+export interface TranscribeResult {
+  text: string;
+  provider: string;
+  language: string;
+}
+
 const STORAGE_KEY_PROFILE = 'yenkasa_dysarthria_profile_v1';
 
+/**
+ * Normalize Ghanaian text for forgiving dysarthric / dialectal comparison:
+ * strips punctuation, folds ɛ->e, ɔ->o, ŋ->n, ɣ->g, ɖ->d, ƒ->f, ʋ->v,
+ * collapses repeated vowels, and simplifies common Akan consonant equivalences.
+ */
+function normalizeGhanaianForMatch(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/ɛ/g, 'e')
+    .replace(/ɔ/g, 'o')
+    .replace(/ŋ/g, 'n')
+    .replace(/ɣ/g, 'g')
+    .replace(/ɖ/g, 'd')
+    .replace(/ƒ/g, 'f')
+    .replace(/ʋ/g, 'v')
+    .replace(/ʊ/g, 'u')
+    .replace(/ky/g, 'ch')
+    .replace(/gy/g, 'j')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/(.)\1+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getBigrams(str: string): Set<string> {
+  const s = str.replace(/\s+/g, '');
+  const set = new Set<string>();
+  if (s.length < 2) {
+    if (s.length === 1) set.add(s);
+    return set;
+  }
+  for (let i = 0; i < s.length - 1; i++) {
+    set.add(s.slice(i, i + 2));
+  }
+  return set;
+}
+
+function diceSimilarity(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const setA = getBigrams(a);
+  const setB = getBigrams(b);
+  if (setA.size === 0 || setB.size === 0) return 0;
+
+  let overlap = 0;
+  setA.forEach(bg => {
+    if (setB.has(bg)) overlap++;
+  });
+  return (2 * overlap) / (setA.size + setB.size);
+}
+
+function levenshteinSimilarity(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const lenA = a.length;
+  const lenB = b.length;
+  const maxLen = Math.max(lenA, lenB);
+  if (maxLen === 0) return 1;
+
+  const prev = new Array<number>(lenB + 1);
+  const curr = new Array<number>(lenB + 1);
+  for (let j = 0; j <= lenB; j++) prev[j] = j;
+
+  for (let i = 1; i <= lenA; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= lenB; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= lenB; j++) prev[j] = curr[j];
+  }
+
+  return Math.max(0, 1 - prev[lenB] / maxLen);
+}
+
+function tokenOverlapScore(query: string, target: string): number {
+  const qTokens = query.split(' ').filter(t => t.length >= 2);
+  const tTokens = target.split(' ').filter(t => t.length >= 2);
+  if (qTokens.length === 0 || tTokens.length === 0) return 0;
+
+  let matchedWeight = 0;
+  for (const qt of qTokens) {
+    let bestTokenSim = 0;
+    for (const tt of tTokens) {
+      if (tt === qt) {
+        bestTokenSim = 1;
+        break;
+      }
+      if (tt.startsWith(qt) || qt.startsWith(tt)) {
+        bestTokenSim = Math.max(bestTokenSim, 0.86);
+      } else {
+        bestTokenSim = Math.max(bestTokenSim, diceSimilarity(qt, tt));
+      }
+    }
+    if (bestTokenSim >= 0.55) {
+      matchedWeight += bestTokenSim;
+    }
+  }
+
+  const precision = matchedWeight / qTokens.length;
+  const recall = matchedWeight / tTokens.length;
+  if (precision + recall === 0) return 0;
+  return (2 * precision * recall) / (precision + recall);
+}
+
+function computePhraseSimilarity(rawQuery: string, rawTarget: string): number {
+  const q = normalizeGhanaianForMatch(rawQuery);
+  const t = normalizeGhanaianForMatch(rawTarget);
+  if (!q || !t) return 0;
+  if (q === t) return 0.99;
+
+  // High boost when short query is clearly contained inside the phrase (e.g. "nsuo" -> "Nsuo a mɛnom")
+  let containment = 0;
+  if (q.length >= 3 && (t.includes(q) || q.includes(t))) {
+    const ratio = Math.min(q.length, t.length) / Math.max(q.length, t.length);
+    containment = 0.72 + ratio * 0.24;
+  }
+
+  const dice = diceSimilarity(q, t);
+  const tokens = tokenOverlapScore(q, t);
+  const edit = q.length <= 28 && t.length <= 36 ? levenshteinSimilarity(q, t) : dice;
+
+  return Math.min(0.98, Math.max(containment, dice * 0.4 + tokens * 0.4 + edit * 0.2));
+}
+
 class SpeechRepairASREngine {
-  private audioCtx: AudioContext | null = null;
-  private analyser: AnalyserNode | null = null;
-  private mediaStream: MediaStream | null = null;
-  private isListening = false;
   private activeProfile: DysarthriaProfile;
+  private cachedServerStatus: ASRServerStatus | null = null;
 
   constructor() {
     this.activeProfile = this.loadProfile();
@@ -81,73 +239,83 @@ class SpeechRepairASREngine {
     return this.activeProfile;
   }
 
-  /**
-   * Start microphone capture and return Web Audio analyser node for visualizers.
-   * Reuses a single AudioContext across captures to avoid exhausting browser limits.
-   */
-  public async startListening(): Promise<AnalyserNode> {
-    if (this.isListening && this.analyser) {
-      return this.analyser;
-    }
-
-    const AudioCtxClass =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-
-    if (!this.audioCtx || this.audioCtx.state === 'closed') {
-      this.audioCtx = new AudioCtxClass();
-    }
-    if (this.audioCtx.state === 'suspended') {
-      await this.audioCtx.resume();
-    }
-
-    this.mediaStream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: false, // keep dysarthric formants unsuppressed
-        autoGainControl: true
+  public async getServerStatus(): Promise<ASRServerStatus> {
+    if (this.cachedServerStatus) return this.cachedServerStatus;
+    try {
+      const res = await fetch('/api/asr?mode=status', { signal: AbortSignal.timeout(5000) });
+      if (res.ok) {
+        const data = (await res.json()) as ASRServerStatus;
+        this.cachedServerStatus = data;
+        return data;
       }
-    });
-
-    const source = this.audioCtx.createMediaStreamSource(this.mediaStream);
-    this.analyser = this.audioCtx.createAnalyser();
-    this.analyser.fftSize = 1024;
-    this.analyser.smoothingTimeConstant = 0.75;
-
-    source.connect(this.analyser);
-    this.isListening = true;
-
-    return this.analyser;
-  }
-
-  public stopListening(): void {
-    if (this.mediaStream) {
-      this.mediaStream.getTracks().forEach(track => track.stop());
-      this.mediaStream = null;
+    } catch {
+      // Local vite dev without Vercel Functions
     }
-    this.analyser = null;
-    if (this.audioCtx && this.audioCtx.state === 'running') {
-      void this.audioCtx.suspend();
-    }
-    this.isListening = false;
+    return { ok: false, khayaConfigured: false, groqConfigured: false, abenaAvailable: true };
   }
 
   /**
-   * Extract instantaneous acoustic features from a single audio frame.
+   * Send recorded 16 kHz WAV audio to Vercel /api/asr for native Ghanaian transcription.
+   */
+  public async transcribeAudio(
+    wavBlob: Blob,
+    language: GhanaianLanguage | 'en-gh',
+    signal?: AbortSignal
+  ): Promise<TranscribeResult | null> {
+    if (!wavBlob || wavBlob.size < 256) return null;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+
+    try {
+      const formData = new FormData();
+      formData.append('audio_file', wavBlob, 'speech.wav');
+      formData.append('lang', language);
+
+      const res = await fetch('/api/asr', {
+        method: 'POST',
+        body: formData,
+        signal
+      });
+
+      if (!res.ok) return null;
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        text?: string;
+        provider?: string;
+        language?: string;
+      };
+
+      if (data.ok && data.text && data.text.trim()) {
+        return {
+          text: data.text.trim(),
+          provider: data.provider || 'ghana-asr',
+          language: data.language || language
+        };
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        console.warn('Cloud /api/asr unavailable, falling back:', err);
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Extract instantaneous acoustic features from an AnalyserNode frame.
    */
   public extractAcousticFeatures(
     timeData: Float32Array,
     freqData: Uint8Array,
-    durationMs: number
+    durationMs: number,
+    sampleRate = 48000
   ): AcousticFeatures {
-    // 1. RMS Energy
     let sumSquares = 0;
     for (let i = 0; i < timeData.length; i++) {
       sumSquares += timeData[i] * timeData[i];
     }
     const rmsEnergy = Math.sqrt(sumSquares / timeData.length);
 
-    // 2. Zero Crossing Rate (ZCR)
     let zeroCrossings = 0;
     for (let i = 1; i < timeData.length; i++) {
       if ((timeData[i] >= 0 && timeData[i - 1] < 0) || (timeData[i] < 0 && timeData[i - 1] >= 0)) {
@@ -156,28 +324,27 @@ class SpeechRepairASREngine {
     }
     const zcr = zeroCrossings / timeData.length;
 
-    // 3. Spectral Centroid
     let num = 0;
     let denom = 0;
     for (let i = 0; i < freqData.length; i++) {
       num += i * freqData[i];
       denom += freqData[i];
     }
-    const binHz = this.audioCtx ? this.audioCtx.sampleRate / 1024 : 43.0;
+    const binHz = sampleRate / 1024;
     const spectralCentroid = denom > 0 ? (num / denom) * binHz : 0;
 
     return {
       energy: Math.min(1, rmsEnergy * 5),
       spectralCentroid: Math.round(spectralCentroid),
       zeroCrossingRate: Math.round(zcr * 1000) / 1000,
-      pitchEstimate: spectralCentroid > 0 ? Math.max(90, Math.min(350, Math.round(spectralCentroid * 0.15))) : 120,
+      pitchEstimate:
+        spectralCentroid > 0 ? Math.max(90, Math.min(350, Math.round(spectralCentroid * 0.15))) : 120,
       durationMs
     };
   }
 
   /**
-   * Aggregate all captured frames across a recording, isolating voiced segments
-   * above the noise floor so trailing silence at button-release does not ruin matching.
+   * Aggregate voiced frames above noise floor across the entire recording.
    */
   public aggregateFeatures(frames: AcousticFrame[], totalDurationMs: number): AcousticFeatures {
     if (frames.length === 0) {
@@ -226,9 +393,6 @@ class SpeechRepairASREngine {
     };
   }
 
-  /**
-   * Calibrate a target phrase for dysarthric acoustic pattern matching.
-   */
   public addCalibrationSample(
     phraseId: string,
     targetPhrase: string,
@@ -252,76 +416,236 @@ class SpeechRepairASREngine {
   }
 
   /**
-   * Repair dysarthric / distorted vocal input and map to intended Ghanaian phrase.
+   * Compute acoustic calibration similarity map by tileId.
    */
-  public repairSpeech(
+  private getCalibrationScores(captured: AcousticFeatures): Map<string, number> {
+    const scores = new Map<string, number>();
+    for (const sample of this.activeProfile.calibratedSamples) {
+      const energyDiff = Math.abs(captured.energy - sample.acousticFeatures.energy);
+      const centroidDiff =
+        Math.abs(captured.spectralCentroid - sample.acousticFeatures.spectralCentroid) / 2000;
+      const zcrDiff =
+        Math.abs(captured.zeroCrossingRate - sample.acousticFeatures.zeroCrossingRate) * 4;
+      const durDiff = Math.abs(captured.durationMs - sample.acousticFeatures.durationMs) / 1500;
+
+      const compositeDistance =
+        energyDiff * 0.25 + centroidDiff * 0.35 + zcrDiff * 0.15 + durDiff * 0.25;
+      const similarity = Math.max(0.05, Math.min(0.99, 1 - compositeDistance));
+      scores.set(sample.phraseId, similarity);
+    }
+    return scores;
+  }
+
+  /**
+   * Hybrid Speech Clarifier:
+   * 1) Runs real Ghanaian Neural ASR (/api/asr) on the 16 kHz WAV clip
+   * 2) Fuzzy-matches the transcript across ALL built-in + custom Voice Bank tiles
+   *    (supporting Twi/Akuapem/Fante/Ga/Ewe/Dagbani + English code-switching)
+   * 3) Blends personal dysarthria calibration scores and falls back gracefully offline
+   * 4) Returns top-3 tap-to-confirm candidates!
+   */
+  public async repairFromAudioAndFeatures(
+    wavBlob: Blob | null,
     capturedFeatures: AcousticFeatures,
-    currentLanguage: GhanaianLanguage
-  ): RepairResult {
-    let bestMatchId = 'food-water';
-    let highestScore = 0;
-    let isCalibratedMatch = false;
+    currentLanguage: GhanaianLanguage,
+    vocabulary: AACTile[] = INITIAL_AAC_VOCABULARY,
+    signal?: AbortSignal
+  ): Promise<RepairResult> {
+    const tiles = vocabulary.length > 0 ? vocabulary : INITIAL_AAC_VOCABULARY;
+    const calibrationMap = this.getCalibrationScores(capturedFeatures);
 
-    // 1. Compare against user's personal calibrated vocal samples
-    if (this.activeProfile.calibratedSamples.length > 0) {
-      for (const sample of this.activeProfile.calibratedSamples) {
-        const energyDiff = Math.abs(capturedFeatures.energy - sample.acousticFeatures.energy);
-        const centroidDiff =
-          Math.abs(capturedFeatures.spectralCentroid - sample.acousticFeatures.spectralCentroid) / 2000;
-        const zcrDiff =
-          Math.abs(capturedFeatures.zeroCrossingRate - sample.acousticFeatures.zeroCrossingRate) * 4;
-        const durDiff =
-          Math.abs(capturedFeatures.durationMs - sample.acousticFeatures.durationMs) / 1500;
+    // Step 1: Try real Ghanaian Neural ASR
+    const asrResult = wavBlob
+      ? await this.transcribeAudio(wavBlob, currentLanguage, signal)
+      : null;
 
-        const compositeDistance =
-          energyDiff * 0.25 + centroidDiff * 0.35 + zcrDiff * 0.15 + durDiff * 0.25;
+    if (asrResult && asrResult.text) {
+      const transcript = asrResult.text;
+      const ranked: RepairCandidate[] = tiles.map(tile => {
+        const primaryPhrase = tile.translations[currentLanguage] || tile.translations['twi-asante'];
 
-        const similarityScore = Math.max(0.05, Math.min(0.99, 1 - compositeDistance));
+        let bestTextScore = computePhraseSimilarity(transcript, primaryPhrase);
 
-        if (similarityScore > highestScore) {
-          highestScore = similarityScore;
-          bestMatchId = sample.phraseId;
+        // Compare against sibling Akan dialects if speaking Twi/Fante
+        if (currentLanguage.startsWith('twi') || currentLanguage === 'fante') {
+          const siblingLangs: GhanaianLanguage[] = ['twi-asante', 'twi-akuapem', 'fante'];
+          for (const sib of siblingLangs) {
+            if (sib !== currentLanguage) {
+              bestTextScore = Math.max(
+                bestTextScore,
+                computePhraseSimilarity(transcript, tile.translations[sib]) * 0.92
+              );
+            }
+          }
         }
+
+        // Compare against phonetic hint if present
+        const phoneticHint = tile.phonetics?.[currentLanguage];
+        if (phoneticHint) {
+          bestTextScore = Math.max(
+            bestTextScore,
+            computePhraseSimilarity(transcript, phoneticHint) * 0.88
+          );
+        }
+
+        // Compare against English meaning (Ghanaian English code-switching!)
+        bestTextScore = Math.max(
+          bestTextScore,
+          computePhraseSimilarity(transcript, tile.english) * 0.85
+        );
+
+        // Blend gentle personal calibration boost if calibrated for this tile
+        const calBoost = (calibrationMap.get(tile.id) || 0) * 0.12;
+        const finalScore = Math.min(0.99, Math.round((bestTextScore + calBoost) * 100) / 100);
+
+        return {
+          tileId: tile.id,
+          text: primaryPhrase,
+          english: tile.english,
+          icon: tile.icon,
+          phonetic: phoneticHint,
+          recordedAudioDataUrl: tile.recordedAudioDataUrl,
+          score: finalScore
+        };
+      });
+
+      ranked.sort((a, b) => b.score - a.score);
+      const top3 = ranked.slice(0, 3);
+      const best = top3[0];
+
+      // If transcript clearly matched an AAC tile (>= 0.38), surface it;
+      // otherwise still offer the raw Ghanaian transcript as primary + top 3 tiles as suggestions!
+      if (best && best.score >= 0.38) {
+        return {
+          matchedId: best.tileId,
+          matchedText: best.text,
+          english: best.english,
+          phonetic: best.phonetic,
+          recordedAudioDataUrl: best.recordedAudioDataUrl,
+          confidence: best.score,
+          isCalibratedMatch: (calibrationMap.get(best.tileId) || 0) >= 0.6,
+          matchSource: 'ghana-asr',
+          rawTranscript: transcript,
+          asrProvider: asrResult.provider,
+          candidates: top3,
+          acousticMetrics: {
+            energy: capturedFeatures.energy,
+            spectralCentroid: capturedFeatures.spectralCentroid,
+            zeroCrossingRate: capturedFeatures.zeroCrossingRate,
+            durationMs: capturedFeatures.durationMs
+          },
+          repairedAudioReady: true
+        };
       }
 
-      const matchThreshold = Math.max(0.45, 0.7 - this.activeProfile.sensitivity * 0.2);
-      if (highestScore >= matchThreshold) {
-        isCalibratedMatch = true;
-      }
+      // Free-form spoken Ghanaian phrase not in the 37 preset cards — speak it back clearly!
+      return {
+        matchedId: 'freeform-asr',
+        matchedText: transcript,
+        english: 'Clarified from your Ghanaian speech',
+        confidence: 0.78,
+        isCalibratedMatch: false,
+        matchSource: 'ghana-asr',
+        rawTranscript: transcript,
+        asrProvider: asrResult.provider,
+        candidates: top3,
+        acousticMetrics: {
+          energy: capturedFeatures.energy,
+          spectralCentroid: capturedFeatures.spectralCentroid,
+          zeroCrossingRate: capturedFeatures.zeroCrossingRate,
+          durationMs: capturedFeatures.durationMs
+        },
+        repairedAudioReady: true
+      };
     }
 
-    // 2. Fallback heuristic matching if uncalibrated or low similarity
-    if (!isCalibratedMatch) {
-      if (capturedFeatures.durationMs < 650) {
-        bestMatchId = capturedFeatures.energy > 0.35 ? 'greet-yes' : 'greet-no';
-        highestScore = 0.62;
-      } else if (capturedFeatures.energy > 0.58 && capturedFeatures.spectralCentroid > 1600) {
-        bestMatchId = 'emg-help-now';
-        highestScore = 0.68;
-      } else if (capturedFeatures.durationMs > 1400) {
-        bestMatchId = 'greet-thank-you';
-        highestScore = 0.58;
-      } else if (capturedFeatures.spectralCentroid < 900) {
-        bestMatchId = 'food-hungry';
-        highestScore = 0.54;
-      } else {
-        bestMatchId = 'food-water';
-        highestScore = 0.56;
+    // Step 2: Offline / ASR-unavailable fallback using Personal Calibration + Acoustic Heuristics
+    return this.repairAcousticFallback(capturedFeatures, currentLanguage, tiles, calibrationMap);
+  }
+
+  private repairAcousticFallback(
+    capturedFeatures: AcousticFeatures,
+    currentLanguage: GhanaianLanguage,
+    tiles: AACTile[],
+    calibrationMap: Map<string, number>
+  ): RepairResult {
+    const matchThreshold = Math.max(0.45, 0.7 - this.activeProfile.sensitivity * 0.2);
+
+    const calCandidates: RepairCandidate[] = [];
+    calibrationMap.forEach((score, tileId) => {
+      const tile = tiles.find(t => t.id === tileId);
+      if (tile) {
+        calCandidates.push({
+          tileId: tile.id,
+          text: tile.translations[currentLanguage] || tile.translations['twi-asante'],
+          english: tile.english,
+          icon: tile.icon,
+          phonetic: tile.phonetics?.[currentLanguage],
+          recordedAudioDataUrl: tile.recordedAudioDataUrl,
+          score: Math.round(score * 100) / 100
+        });
       }
+    });
+    calCandidates.sort((a, b) => b.score - a.score);
+
+    if (calCandidates.length > 0 && calCandidates[0].score >= matchThreshold) {
+      const best = calCandidates[0];
+      return {
+        matchedId: best.tileId,
+        matchedText: best.text,
+        english: best.english,
+        phonetic: best.phonetic,
+        recordedAudioDataUrl: best.recordedAudioDataUrl,
+        confidence: best.score,
+        isCalibratedMatch: true,
+        matchSource: 'personal-calibration',
+        candidates: calCandidates.slice(0, 3),
+        acousticMetrics: {
+          energy: capturedFeatures.energy,
+          spectralCentroid: capturedFeatures.spectralCentroid,
+          zeroCrossingRate: capturedFeatures.zeroCrossingRate,
+          durationMs: capturedFeatures.durationMs
+        },
+        repairedAudioReady: true
+      };
     }
 
-    const matchedCard =
-      INITIAL_AAC_VOCABULARY.find(c => c.id === bestMatchId) || INITIAL_AAC_VOCABULARY[0];
-    const phraseText =
-      matchedCard.translations[currentLanguage] || matchedCard.translations['twi-asante'];
+    // Acoustic heuristic fallback ranking 3 core phrases
+    const heuristicOrder: string[] =
+      capturedFeatures.durationMs < 650
+        ? capturedFeatures.energy > 0.35
+          ? ['greet-yes', 'greet-no', 'food-water']
+          : ['greet-no', 'greet-yes', 'food-water']
+        : capturedFeatures.energy > 0.58 && capturedFeatures.spectralCentroid > 1600
+        ? ['emg-help-now', 'emg-stop', 'food-water']
+        : capturedFeatures.durationMs > 1400
+        ? ['greet-thank-you', 'greet-morning', 'food-hungry']
+        : ['food-water', 'food-hungry', 'greet-thank-you'];
 
+    const top3: RepairCandidate[] = heuristicOrder.map((id, idx) => {
+      const tile = tiles.find(t => t.id === id) || tiles[0];
+      return {
+        tileId: tile.id,
+        text: tile.translations[currentLanguage] || tile.translations['twi-asante'],
+        english: tile.english,
+        icon: tile.icon,
+        phonetic: tile.phonetics?.[currentLanguage],
+        recordedAudioDataUrl: tile.recordedAudioDataUrl,
+        score: idx === 0 ? 0.58 : idx === 1 ? 0.46 : 0.38
+      };
+    });
+
+    const best = top3[0];
     return {
-      matchedId: matchedCard.id,
-      matchedText: phraseText,
-      english: matchedCard.english,
-      phonetic: matchedCard.phonetics?.[currentLanguage],
-      confidence: Math.round(highestScore * 100) / 100,
-      isCalibratedMatch,
+      matchedId: best.tileId,
+      matchedText: best.text,
+      english: best.english,
+      phonetic: best.phonetic,
+      recordedAudioDataUrl: best.recordedAudioDataUrl,
+      confidence: best.score,
+      isCalibratedMatch: false,
+      matchSource: 'acoustic-heuristic',
+      candidates: top3,
       acousticMetrics: {
         energy: capturedFeatures.energy,
         spectralCentroid: capturedFeatures.spectralCentroid,
@@ -333,10 +657,9 @@ class SpeechRepairASREngine {
   }
 
   /**
-   * Conversational partner speech recognition (Speech-to-Text).
-   * Returns a cleanup function that stops recognition immediately.
+   * Browser Web Speech API fallback for partner speech if cloud /api/asr is offline/unavailable.
    */
-  public listenPartnerSpeech(
+  public listenPartnerSpeechFallback(
     onResult: (transcript: string) => void,
     onError: (err: string) => void,
     onEnd?: () => void
@@ -345,7 +668,7 @@ class SpeechRepairASREngine {
     const SpeechRecognitionClass = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognitionClass) {
-      onError('Voice transcription is not supported in this browser. Use the partner text box instead.');
+      onError('Offline browser speech recognition is not supported here. Use the text box instead.');
       onEnd?.();
       return () => {};
     }

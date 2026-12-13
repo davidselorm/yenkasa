@@ -409,6 +409,7 @@ export const App: React.FC = () => {
                 <SpeechClarifierModal
                   currentLanguage={currentLanguage}
                   ttsConfig={ttsConfig}
+                  allTiles={allTiles}
                   theme={accessibility.theme}
                 />
               </motion.div>

@@ -2,15 +2,17 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Mic,
-  MicOff,
+  Square,
   Volume2,
   Send,
   AlertCircle,
-  RotateCcw
+  RotateCcw,
+  Loader2
 } from 'lucide-react';
 import { AccessibilitySettings, GhanaianLanguage, TTSConfig, DialogueMessage } from '../types';
 import { SUPPORTED_LANGUAGES } from '../data/languages';
 import { speechRepairASR } from '../services/speechRepairASR';
+import { startWavCaptureSession, MicRecordingSession } from '../services/wavRecorder';
 import { audioEngine } from '../services/audioEngine';
 
 interface TwoWayBridgeViewProps {
@@ -132,10 +134,14 @@ export const TwoWayBridgeModal: React.FC<TwoWayBridgeViewProps> = ({
   );
   const [partnerInput, setPartnerInput] = useState('');
   const [userInput, setUserInput] = useState('');
-  const [isPartnerListening, setIsPartnerListening] = useState(false);
+  const [partnerListenLang, setPartnerListenLang] = useState<'local' | 'en-gh'>('local');
+  const [isPartnerRecording, setIsPartnerRecording] = useState(false);
+  const [isTranscribingPartner, setIsTranscribingPartner] = useState(false);
   const [partnerError, setPartnerError] = useState<string | null>(null);
 
-  const stopPartnerListeningRef = useRef<(() => void) | null>(null);
+  const partnerSessionRef = useRef<MicRecordingSession | null>(null);
+  const browserFallbackStopRef = useRef<(() => void) | null>(null);
+  const asrAbortRef = useRef<AbortController | null>(null);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
 
   const isYellow = theme === 'high-contrast-yellow';
@@ -147,19 +153,22 @@ export const TwoWayBridgeModal: React.FC<TwoWayBridgeViewProps> = ({
     [currentLanguage]
   );
 
-  const stopPartnerMic = useCallback(() => {
-    if (stopPartnerListeningRef.current) {
-      stopPartnerListeningRef.current();
-      stopPartnerListeningRef.current = null;
-    }
-    setIsPartnerListening(false);
+  const abortPartnerCapture = useCallback(() => {
+    partnerSessionRef.current?.abort();
+    partnerSessionRef.current = null;
+    browserFallbackStopRef.current?.();
+    browserFallbackStopRef.current = null;
+    asrAbortRef.current?.abort();
+    asrAbortRef.current = null;
+    setIsPartnerRecording(false);
+    setIsTranscribingPartner(false);
   }, []);
 
   useEffect(() => {
     return () => {
-      stopPartnerMic();
+      abortPartnerCapture();
     };
-  }, [stopPartnerMic]);
+  }, [abortPartnerCapture]);
 
   useEffect(() => {
     setMessages(prev => {
@@ -191,72 +200,175 @@ export const TwoWayBridgeModal: React.FC<TwoWayBridgeViewProps> = ({
     void audioEngine.speak(text.trim(), currentLanguage, ttsConfig, english || undefined);
   };
 
-  const handleSendPartnerMessage = (text: string) => {
-    if (!text.trim()) return;
+  const handleSendPartnerMessage = useCallback(
+    (text: string, labelSuffix = '') => {
+      if (!text.trim()) return;
 
-    const newMsg: DialogueMessage = {
-      id: `${Date.now()}`,
-      sender: 'partner',
-      senderName: 'Partner',
-      textGhanaian: text.trim(),
-      textEnglish: text.trim(),
-      language: currentLanguage,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
+      const newMsg: DialogueMessage = {
+        id: `${Date.now()}`,
+        sender: 'partner',
+        senderName: labelSuffix ? `Partner (${labelSuffix})` : 'Partner',
+        textGhanaian: text.trim(),
+        textEnglish: text.trim(),
+        language: currentLanguage,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      };
 
-    setMessages(prev => [...prev, newMsg]);
-    setPartnerInput('');
-    setPartnerError(null);
-  };
+      setMessages(prev => [...prev, newMsg]);
+      setPartnerInput('');
+      setPartnerError(null);
+    },
+    [currentLanguage]
+  );
 
-  const handleTogglePartnerListen = () => {
-    if (isPartnerListening) {
-      stopPartnerMic();
+  /**
+   * Toggle Partner Mic:
+   * - Tap 1: starts clean cross-browser 16 kHz WAV recording (works on Chrome, Safari, Firefox, mobile)
+   * - Tap 2: sends WAV to /api/asr for native Ghanaian / English transcription (with offline fallback!)
+   */
+  const handleTogglePartnerListen = async () => {
+    if (isTranscribingPartner) return;
+
+    // If browser fallback STT is active, stop it cleanly
+    if (browserFallbackStopRef.current) {
+      browserFallbackStopRef.current();
+      browserFallbackStopRef.current = null;
+      setIsPartnerRecording(false);
+      return;
+    }
+
+    // If currently recording WAV, stop & transcribe via /api/asr
+    if (isPartnerRecording && partnerSessionRef.current) {
+      const session = partnerSessionRef.current;
+      partnerSessionRef.current = null;
+      setIsPartnerRecording(false);
+      setIsTranscribingPartner(true);
+
+      try {
+        const wavBlob = await session.stop();
+        const controller = new AbortController();
+        asrAbortRef.current = controller;
+
+        const targetLang = partnerListenLang === 'en-gh' ? 'en-gh' : currentLanguage;
+        const result = await speechRepairASR.transcribeAudio(
+          wavBlob,
+          targetLang,
+          controller.signal
+        );
+
+        if (controller.signal.aborted) return;
+
+        if (result && result.text) {
+          const badge =
+            result.provider === 'khaya-asr'
+              ? 'Khaya ASR'
+              : result.provider === 'abena-asr'
+              ? 'Ghanaian ASR'
+              : 'Whisper ASR';
+          handleSendPartnerMessage(result.text, badge);
+        } else {
+          setPartnerError(
+            'Could not transcribe audio online. You can type the partner message or tap Mic again for offline browser dictation.'
+          );
+        }
+      } catch (err) {
+        console.error('Partner transcription failed:', err);
+        setPartnerError('Could not process partner recording. Please try again or type.');
+      } finally {
+        asrAbortRef.current = null;
+        setIsTranscribingPartner(false);
+      }
       return;
     }
 
     setPartnerError(null);
-    setIsPartnerListening(true);
-    stopPartnerListeningRef.current = speechRepairASR.listenPartnerSpeech(
-      transcript => {
-        handleSendPartnerMessage(transcript);
-        stopPartnerListeningRef.current = null;
-        setIsPartnerListening(false);
-      },
-      err => {
-        setPartnerError(err);
-        stopPartnerListeningRef.current = null;
-        setIsPartnerListening(false);
-      },
-      () => {
-        stopPartnerListeningRef.current = null;
-        setIsPartnerListening(false);
-      }
-    );
+
+    // If offline, fall back straight to browser SpeechRecognition if available
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setIsPartnerRecording(true);
+      browserFallbackStopRef.current = speechRepairASR.listenPartnerSpeechFallback(
+        transcript => {
+          handleSendPartnerMessage(transcript, 'Offline STT');
+          browserFallbackStopRef.current = null;
+          setIsPartnerRecording(false);
+        },
+        err => {
+          setPartnerError(err);
+          browserFallbackStopRef.current = null;
+          setIsPartnerRecording(false);
+        },
+        () => {
+          browserFallbackStopRef.current = null;
+          setIsPartnerRecording(false);
+        }
+      );
+      return;
+    }
+
+    // Online: start universal 16 kHz WAV capture for native Ghanaian ASR
+    try {
+      const session = await startWavCaptureSession();
+      partnerSessionRef.current = session;
+      setIsPartnerRecording(true);
+    } catch (err) {
+      console.error('Partner mic access failed:', err);
+      setPartnerError('Microphone permission denied or unavailable. Type partner messages instead.');
+    }
   };
 
   return (
     <div className="max-w-3xl mx-auto space-y-5 py-2">
       {/* Calm Header */}
-      <div className="flex items-end justify-between gap-3 px-1">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 px-1">
         <div>
           <span className="text-[11px] font-bold uppercase tracking-[0.2em] text-indigo-600 dark:text-indigo-400 hc-muted">
-            Two-Way Bridge · {langName}
+            Two-Way Bridge · {langName} ASR
           </span>
           <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">
             Live conversation.
           </h1>
         </div>
-        <button
-          onClick={() => {
-            setMessages(createStarterMessages(currentLanguage));
-            setPartnerError(null);
-          }}
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-500 hover:text-stone-900 dark:hover:text-white px-3 py-1.5 rounded-full hover:bg-stone-200/60 dark:hover:bg-white/10 transition"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Reset</span>
-        </button>
+
+        <div className="flex items-center gap-2">
+          {/* Partner ASR language switcher (Ghanaian Dialect vs Ghanaian English) */}
+          <div className="flex items-center gap-1 p-1 rounded-full bg-stone-200/70 dark:bg-white/[0.06] text-[11px] font-bold">
+            <button
+              onClick={() => setPartnerListenLang('local')}
+              className={`px-3 py-1 rounded-full transition ${
+                partnerListenLang === 'local'
+                  ? isYellow
+                    ? 'bg-yellow-400 text-black'
+                    : 'bg-white dark:bg-[#141513] text-stone-900 dark:text-white shadow-sm'
+                  : 'text-stone-500 dark:text-stone-400'
+              }`}
+            >
+              {langName}
+            </button>
+            <button
+              onClick={() => setPartnerListenLang('en-gh')}
+              className={`px-3 py-1 rounded-full transition ${
+                partnerListenLang === 'en-gh'
+                  ? isYellow
+                    ? 'bg-yellow-400 text-black'
+                    : 'bg-white dark:bg-[#141513] text-stone-900 dark:text-white shadow-sm'
+                  : 'text-stone-500 dark:text-stone-400'
+              }`}
+            >
+              English
+            </button>
+          </div>
+
+          <button
+            onClick={() => {
+              setMessages(createStarterMessages(currentLanguage));
+              setPartnerError(null);
+            }}
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-500 hover:text-stone-900 dark:hover:text-white px-3 py-1.5 rounded-full hover:bg-stone-200/60 dark:hover:bg-white/10 transition"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset</span>
+          </button>
+        </div>
       </div>
 
       {/* Main Conversation Container */}
@@ -383,27 +495,48 @@ export const TwoWayBridgeModal: React.FC<TwoWayBridgeViewProps> = ({
             </motion.button>
           </div>
 
-          {/* Partner Mic + Text Fallback */}
+          {/* Partner Mic (Ghanaian Neural ASR) + Text Fallback */}
           <div className="flex items-center gap-2">
             <motion.button
               whileTap={{ scale: 0.92 }}
-              onClick={handleTogglePartnerListen}
-              title={isPartnerListening ? 'Stop partner mic' : 'Listen to partner'}
-              aria-label={isPartnerListening ? 'Stop partner mic' : 'Listen to partner'}
+              disabled={isTranscribingPartner}
+              onClick={() => void handleTogglePartnerListen()}
+              title={
+                isTranscribingPartner
+                  ? 'Transcribing partner speech...'
+                  : isPartnerRecording
+                  ? 'Stop recording and transcribe'
+                  : `Record partner speaking ${partnerListenLang === 'en-gh' ? 'English' : langName}`
+              }
+              aria-label={isPartnerRecording ? 'Stop partner recording' : 'Record partner speech'}
               className={`p-2.5 rounded-full text-white transition shrink-0 ${
-                isPartnerListening
+                isTranscribingPartner
+                  ? 'bg-amber-600'
+                  : isPartnerRecording
                   ? 'bg-rose-600 animate-pulse'
                   : 'bg-indigo-600 hover:bg-indigo-700'
               }`}
             >
-              {isPartnerListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              {isTranscribingPartner ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : isPartnerRecording ? (
+                <Square className="w-4 h-4 fill-current" />
+              ) : (
+                <Mic className="w-4 h-4" />
+              )}
             </motion.button>
             <input
               type="text"
               value={partnerInput}
               onChange={e => setPartnerInput(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && handleSendPartnerMessage(partnerInput)}
-              placeholder={isPartnerListening ? 'Listening to partner...' : 'Partner speaks or types...'}
+              placeholder={
+                isTranscribingPartner
+                  ? 'Transcribing Ghanaian speech…'
+                  : isPartnerRecording
+                  ? 'Recording — tap Stop to transcribe…'
+                  : `Partner speaks ${partnerListenLang === 'en-gh' ? 'English' : langName} or types...`
+              }
               className="hc-input flex-1 px-4 py-2.5 rounded-full border border-stone-200 dark:border-white/10 bg-[#FAF8F4] dark:bg-white/[0.05] text-sm font-medium outline-none focus:border-indigo-500"
             />
             <motion.button
