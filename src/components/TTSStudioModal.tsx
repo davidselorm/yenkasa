@@ -1,22 +1,22 @@
 import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
-  X,
   Volume2,
   Square,
-  Sliders,
-  Play
+  SlidersHorizontal,
+  Play,
+  ChevronDown
 } from 'lucide-react';
-import { GhanaianLanguage, TTSConfig } from '../types';
+import { AccessibilitySettings, GhanaianLanguage, TTSConfig } from '../types';
 import { SUPPORTED_LANGUAGES } from '../data/languages';
 import { audioEngine } from '../services/audioEngine';
 
-interface TTSStudioModalProps {
-  isOpen: boolean;
-  onClose: () => void;
+interface TTSStudioViewProps {
   currentLanguage: GhanaianLanguage;
   onLanguageChange: (lang: GhanaianLanguage) => void;
   ttsConfig: TTSConfig;
   onTTSConfigChange: (newConfig: TTSConfig) => void;
+  theme: AccessibilitySettings['theme'];
 }
 
 const SAMPLE_PRESETS: Record<GhanaianLanguage, string[]> = {
@@ -55,40 +55,35 @@ const SAMPLE_PRESETS: Record<GhanaianLanguage, string[]> = {
 };
 
 const ALL_PRESET_PHRASES = new Set(Object.values(SAMPLE_PRESETS).flat());
+const SPECIAL_CHARS = ['ɛ', 'ɔ', 'Ɛ', 'Ɔ', 'ŋ', 'ɣ', 'ɖ', 'ƒ', 'ʋ', 'ã', 'ẽ', 'õ'];
 
-const SPECIAL_CHARS = ['ɛ', 'ɔ', 'Ɛ', 'Ɔ', 'ŋ', 'Ŋ', 'ɣ', 'Ɣ', 'ɖ', 'Ɖ', 'ƒ', 'ʋ', 'ã', 'ẽ', 'õ'];
-
-export const TTSStudioModal: React.FC<TTSStudioModalProps> = ({
-  isOpen,
-  onClose,
+export const TTSStudioModal: React.FC<TTSStudioViewProps> = ({
   currentLanguage,
-  onLanguageChange,
   ttsConfig,
-  onTTSConfigChange
+  onTTSConfigChange,
+  theme
 }) => {
   const [inputText, setInputText] = useState(
     () => SAMPLE_PRESETS[currentLanguage]?.[0] || SAMPLE_PRESETS['twi-asante'][0]
   );
   const [isPlaying, setIsPlaying] = useState(false);
+  const [showControls, setShowControls] = useState(false);
 
-  // Sync preset text when language changes if user hasn't typed custom text
+  const isYellow = theme === 'high-contrast-yellow';
+  const langInfo =
+    SUPPORTED_LANGUAGES.find(l => l.id === currentLanguage) || SUPPORTED_LANGUAGES[0];
+
   useEffect(() => {
     setInputText(prev =>
       ALL_PRESET_PHRASES.has(prev) ? SAMPLE_PRESETS[currentLanguage][0] : prev
     );
   }, [currentLanguage]);
 
-  // Stop speech cleanly if modal closes
   useEffect(() => {
-    if (!isOpen && isPlaying) {
+    return () => {
       audioEngine.stop();
-      setIsPlaying(false);
-    }
-  }, [isOpen, isPlaying]);
-
-  const handleInsertChar = (ch: string) => {
-    setInputText(prev => prev + ch);
-  };
+    };
+  }, []);
 
   const handleSpeak = async () => {
     setIsPlaying(true);
@@ -101,255 +96,270 @@ export const TTSStudioModal: React.FC<TTSStudioModalProps> = ({
     setIsPlaying(false);
   };
 
-  if (!isOpen) return null;
-
   const phoneticRepresentation = audioEngine.getPhoneticMapping(inputText, currentLanguage);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-fade-in">
-      <div className="hc-modal relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="hc-surface flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-600 flex items-center justify-center text-white">
-              <Volume2 className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-lg font-black text-slate-900 dark:text-white flex items-center flex-wrap gap-2">
-                <span>Ghanaian Text-to-Speech (TTS) Studio</span>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                  {ttsConfig.engineMode === 'offline-formant' ? 'Formant Synth' : 'Phonetic Speech'}
-                </span>
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Pronounces Ghanaian vowels (ɛ, ɔ, ŋ, ɣ) with adjustable cadence, pitch, and offline formant fallback
-              </p>
-            </div>
-          </div>
+    <div className="max-w-3xl mx-auto space-y-6 py-2">
+      {/* Minimal Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 px-1">
+        <div>
+          <span className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-700 dark:text-emerald-400 hc-muted">
+            Voice Studio · {langInfo.name}
+          </span>
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">
+            Type anything to speak.
+          </h1>
+        </div>
+        <span className="text-xs font-semibold text-stone-400 hc-muted">
+          {ttsConfig.engineMode === 'offline-formant'
+            ? 'Offline Formant Synth'
+            : 'Phonetic Speech Engine'}
+        </span>
+      </div>
 
-          <button
-            onClick={onClose}
-            aria-label="Close TTS Studio"
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-800 transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
+      {/* Sculptural Typewriter Card */}
+      <div
+        className={`hc-panel rounded-[2rem] border p-6 sm:p-8 shadow-tactile space-y-6 ${
+          isYellow
+            ? 'bg-black border-2 border-yellow-400'
+            : 'bg-white dark:bg-[#141513] border-stone-200/80 dark:border-white/[0.08]'
+        }`}
+      >
+        <textarea
+          rows={3}
+          value={inputText}
+          onChange={e => setInputText(e.target.value)}
+          placeholder={`Write in ${langInfo.name}...`}
+          className="w-full bg-transparent resize-none outline-none font-display text-2xl sm:text-3xl font-bold leading-snug tracking-tight placeholder:text-stone-300 dark:placeholder:text-stone-700"
+        />
+
+        {/* Whisper-light phonetic preview */}
+        {inputText.trim() && (
+          <div className="text-xs font-mono text-stone-400 dark:text-stone-500 hc-muted truncate">
+            /{phoneticRepresentation}/
+          </div>
+        )}
+
+        {/* Ghanaian Special Character Chips */}
+        <div className="flex items-center flex-wrap gap-1.5 pt-2 border-t border-stone-200/70 dark:border-white/[0.08]">
+          {SPECIAL_CHARS.map(ch => (
+            <motion.button
+              key={ch}
+              whileTap={{ scale: 0.9 }}
+              onClick={() => setInputText(prev => prev + ch)}
+              className={`w-8 h-8 rounded-xl text-sm font-bold transition border ${
+                isYellow
+                  ? 'bg-black border-yellow-400 text-yellow-300 hover:bg-yellow-400 hover:text-black'
+                  : 'bg-[#FAF8F4] dark:bg-white/[0.05] border-stone-200/80 dark:border-white/10 hover:border-emerald-600/50 text-stone-700 dark:text-stone-200'
+              }`}
+            >
+              {ch}
+            </motion.button>
+          ))}
         </div>
 
-        {/* Content */}
-        <div className="p-5 overflow-y-auto space-y-5">
-          {/* Language Selection */}
-          <div className="flex items-center justify-between gap-3">
-            <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Target Dialect:
-            </label>
-            <select
-              value={currentLanguage}
-              onChange={e => onLanguageChange(e.target.value as GhanaianLanguage)}
-              className="hc-input text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-1.5 focus:ring-2 focus:ring-emerald-500"
-            >
-              {SUPPORTED_LANGUAGES.map(lang => (
-                <option key={lang.id} value={lang.id}>
-                  {lang.name} ({lang.dialect})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Text Input Area */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between flex-wrap gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400">
-              <span>Text to Synthesize:</span>
-              <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                Phonetic map: &ldquo;{phoneticRepresentation}&rdquo;
-              </span>
-            </div>
-
-            <textarea
-              rows={3}
-              value={inputText}
-              onChange={e => setInputText(e.target.value)}
-              placeholder="Type any sentence in Twi, Fante, Ga, Ewe, or Dagbani..."
-              className="hc-input w-full p-3 rounded-2xl border-2 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-semibold focus:border-emerald-500 outline-none text-base"
+        {/* Clean Action Footer */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
+          <button
+            onClick={() => setShowControls(prev => !prev)}
+            className={`inline-flex items-center gap-2 text-xs font-bold px-3.5 py-2 rounded-full border transition self-start ${
+              isYellow
+                ? 'border-yellow-400 text-yellow-300'
+                : 'border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/[0.06]'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Voice Tuning</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                showControls ? 'rotate-180' : ''
+              }`}
             />
+          </button>
 
-            {/* Quick Ghanaian Characters Bar */}
-            <div className="flex items-center flex-wrap gap-1.5 pt-1">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-1">
-                Insert Characters:
-              </span>
-              {SPECIAL_CHARS.map(ch => (
-                <button
-                  key={ch}
-                  onClick={() => handleInsertChar(ch)}
-                  className="hc-surface w-7 h-7 flex items-center justify-center font-bold text-sm rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition active:scale-90"
-                >
-                  {ch}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Preset Samples */}
-          <div className="space-y-1.5">
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-              Sample Ghanaian Phrases:
-            </span>
-            <div className="flex items-center flex-wrap gap-2">
-              {(SAMPLE_PRESETS[currentLanguage] || SAMPLE_PRESETS['twi-asante']).map((phrase, i) => (
-                <button
-                  key={i}
-                  onClick={() => setInputText(phrase)}
-                  className="hc-surface text-xs px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition"
-                >
-                  {phrase}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Voice Controls (Speed, Pitch, Gender, Engine) */}
-          <div className="hc-surface p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 space-y-4">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
-              <Sliders className="w-3.5 h-3.5 text-emerald-500" />
-              <span>Voice Modulation &amp; Parameters</span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Speed Slider */}
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs font-semibold">
-                  <span>Speed / Cadence:</span>
-                  <span className="text-emerald-600 font-bold">{ttsConfig.speed.toFixed(2)}x</span>
-                </div>
-                <input
-                  type="range"
-                  min="0.5"
-                  max="1.5"
-                  step="0.05"
-                  value={ttsConfig.speed}
-                  onChange={e =>
-                    onTTSConfigChange({ ...ttsConfig, speed: parseFloat(e.target.value) })
-                  }
-                  className="w-full accent-emerald-600 cursor-pointer"
-                />
-              </div>
-
-              {/* Pitch Slider */}
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs font-semibold">
-                  <span>Pitch / Tone:</span>
-                  <span className="text-emerald-600 font-bold">{ttsConfig.pitch.toFixed(2)}x</span>
-                </div>
-                <input
-                  type="range"
-                  min="0.6"
-                  max="1.6"
-                  step="0.05"
-                  value={ttsConfig.pitch}
-                  onChange={e =>
-                    onTTSConfigChange({ ...ttsConfig, pitch: parseFloat(e.target.value) })
-                  }
-                  className="w-full accent-emerald-600 cursor-pointer"
-                />
-              </div>
-            </div>
-
-            {/* Voice Gender & Synthesis Engine */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <div>
-                <label className="text-xs font-bold text-slate-500 block mb-1">Voice Profile:</label>
-                <div className="flex items-center gap-1 bg-slate-200 dark:bg-slate-700 p-1 rounded-xl">
-                  {(['female', 'male', 'child'] as const).map(gender => (
-                    <button
-                      key={gender}
-                      onClick={() => onTTSConfigChange({ ...ttsConfig, voiceGender: gender })}
-                      className={`flex-1 py-1 text-xs font-bold rounded-lg capitalize transition ${
-                        ttsConfig.voiceGender === gender
-                          ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {gender}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-slate-500 block mb-1">
-                  Synthesis Engine:
-                </label>
-                <select
-                  value={ttsConfig.engineMode}
-                  onChange={e =>
-                    onTTSConfigChange({
-                      ...ttsConfig,
-                      engineMode: e.target.value as TTSConfig['engineMode']
-                    })
-                  }
-                  className="hc-input w-full text-xs font-bold bg-slate-200 dark:bg-slate-700 border-none rounded-xl p-2 outline-none focus:ring-2 focus:ring-emerald-500"
-                >
-                  <option value="browser-speech">Human Speech + Ghanaian Phonetics</option>
-                  <option value="offline-formant">Offline Formant Synth (No OS Voices)</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Repeat Phrase & Bilingual Subtitle Toggles */}
-            <div className="space-y-2 pt-1">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={ttsConfig.speakEnglishSubtitle ?? true}
-                  onChange={e =>
-                    onTTSConfigChange({ ...ttsConfig, speakEnglishSubtitle: e.target.checked })
-                  }
-                  className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
-                />
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Speak English translation alongside Ghanaian dialect (e.g. &ldquo;Mema wo akye. Good morning&rdquo;)
-                </span>
-              </label>
-
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={ttsConfig.repeatPhrase}
-                  onChange={e =>
-                    onTTSConfigChange({ ...ttsConfig, repeatPhrase: e.target.checked })
-                  }
-                  className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
-                />
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Repeat phrase twice (recommended for noisy markets / trotro stations)
-                </span>
-              </label>
-            </div>
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex items-center gap-3">
-            <button
+          <div className="flex items-center gap-2">
+            {isPlaying && (
+              <motion.button
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                whileTap={{ scale: 0.95 }}
+                onClick={handleStop}
+                className="px-4 py-3 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold inline-flex items-center gap-2"
+              >
+                <Square className="w-4 h-4 fill-current" />
+                <span>Stop</span>
+              </motion.button>
+            )}
+            <motion.button
+              whileTap={{ scale: 0.96 }}
               onClick={() => void handleSpeak()}
               disabled={isPlaying || !inputText.trim()}
-              className="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-green-600 hover:from-emerald-700 hover:to-green-700 text-white font-extrabold text-base shadow-md flex items-center justify-center gap-2 transition active:scale-98 disabled:opacity-50"
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2.5 px-7 py-3 rounded-full font-bold text-sm sm:text-base shadow-md transition disabled:opacity-40 ${
+                isYellow
+                  ? 'bg-yellow-400 text-black'
+                  : 'bg-[#065F46] hover:bg-[#054d39] dark:bg-emerald-400 dark:hover:bg-emerald-300 text-white dark:text-stone-950'
+              }`}
             >
-              <Play className="w-5 h-5 fill-white" />
-              <span>{isPlaying ? 'Synthesizing...' : 'Synthesize & Speak Aloud'}</span>
-            </button>
-
-            {isPlaying && (
-              <button
-                onClick={handleStop}
-                className="p-3.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold transition"
-                title="Stop Speech"
-                aria-label="Stop speech"
-              >
-                <Square className="w-5 h-5 fill-white" />
-              </button>
-            )}
+              {isPlaying ? (
+                <Volume2 className="w-4 h-4 animate-pulse" />
+              ) : (
+                <Play className="w-4 h-4 fill-current" />
+              )}
+              <span>{isPlaying ? 'Speaking...' : 'Speak Aloud'}</span>
+            </motion.button>
           </div>
+        </div>
+
+        {/* Progressive Disclosure: Voice Tuning Controls */}
+        <AnimatePresence initial={false}>
+          {showControls && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              className="overflow-hidden border-t border-stone-200/70 dark:border-white/[0.08]"
+            >
+              <div className="pt-5 space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold mb-1.5">
+                      <span>Speed</span>
+                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                        {ttsConfig.speed.toFixed(2)}x
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.5"
+                      max="1.5"
+                      step="0.05"
+                      value={ttsConfig.speed}
+                      onChange={e =>
+                        onTTSConfigChange({ ...ttsConfig, speed: parseFloat(e.target.value) })
+                      }
+                      className="w-full accent-emerald-700 cursor-pointer"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold mb-1.5">
+                      <span>Pitch</span>
+                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                        {ttsConfig.pitch.toFixed(2)}x
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.6"
+                      max="1.6"
+                      step="0.05"
+                      value={ttsConfig.pitch}
+                      onChange={e =>
+                        onTTSConfigChange({ ...ttsConfig, pitch: parseFloat(e.target.value) })
+                      }
+                      className="w-full accent-emerald-700 cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <span className="text-xs font-bold text-stone-500 hc-muted block mb-1.5">
+                      Voice Register
+                    </span>
+                    <div className="flex items-center gap-1 p-1 rounded-2xl bg-stone-100 dark:bg-white/[0.06]">
+                      {(['female', 'male', 'child'] as const).map(gender => (
+                        <button
+                          key={gender}
+                          onClick={() => onTTSConfigChange({ ...ttsConfig, voiceGender: gender })}
+                          className={`flex-1 py-1.5 text-xs font-bold rounded-xl capitalize transition ${
+                            ttsConfig.voiceGender === gender
+                              ? isYellow
+                                ? 'bg-yellow-400 text-black'
+                                : 'bg-white dark:bg-[#141513] text-stone-900 dark:text-white shadow-sm'
+                              : 'text-stone-500 dark:text-stone-400'
+                          }`}
+                        >
+                          {gender}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="text-xs font-bold text-stone-500 hc-muted block mb-1.5">
+                      Synthesis Engine
+                    </span>
+                    <select
+                      value={ttsConfig.engineMode}
+                      onChange={e =>
+                        onTTSConfigChange({
+                          ...ttsConfig,
+                          engineMode: e.target.value as TTSConfig['engineMode']
+                        })
+                      }
+                      className="hc-input w-full text-xs font-bold bg-stone-100 dark:bg-white/[0.06] rounded-2xl px-3.5 py-2.5 outline-none"
+                    >
+                      <option value="browser-speech">Human Speech + Ghanaian Phonetics</option>
+                      <option value="offline-formant">Offline Formant Synth (No OS Voices)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4 pt-1 text-xs font-medium">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ttsConfig.speakEnglishSubtitle ?? true}
+                      onChange={e =>
+                        onTTSConfigChange({
+                          ...ttsConfig,
+                          speakEnglishSubtitle: e.target.checked
+                        })
+                      }
+                      className="w-4 h-4 rounded accent-emerald-700"
+                    />
+                    <span>Speak English translation alongside dialect</span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ttsConfig.repeatPhrase}
+                      onChange={e =>
+                        onTTSConfigChange({ ...ttsConfig, repeatPhrase: e.target.checked })
+                      }
+                      className="w-4 h-4 rounded accent-emerald-700"
+                    />
+                    <span>Repeat twice (noisy environments)</span>
+                  </label>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Gentle Preset Suggestions */}
+      <div className="space-y-2 px-1">
+        <span className="text-[11px] font-bold uppercase tracking-widest text-stone-400 hc-muted">
+          Quick Phrases in {langInfo.name}
+        </span>
+        <div className="flex items-center flex-wrap gap-2">
+          {(SAMPLE_PRESETS[currentLanguage] || SAMPLE_PRESETS['twi-asante']).map((phrase, idx) => (
+            <motion.button
+              key={idx}
+              whileTap={{ scale: 0.96 }}
+              onClick={() => setInputText(phrase)}
+              className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition ${
+                isYellow
+                  ? 'bg-black border-yellow-400 text-yellow-300 hover:bg-yellow-400 hover:text-black'
+                  : 'bg-white/80 dark:bg-white/[0.04] border-stone-200/80 dark:border-white/[0.08] hover:border-emerald-600/40 text-stone-700 dark:text-stone-200'
+              }`}
+            >
+              {phrase}
+            </motion.button>
+          ))}
         </div>
       </div>
     </div>

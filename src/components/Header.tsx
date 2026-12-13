@@ -1,23 +1,22 @@
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
+  ChevronDown,
   Volume2,
-  VolumeX,
-  Mic,
-  Globe,
-  BookmarkCheck,
-  Sliders,
-  MessageSquare
+  Square,
+  SlidersHorizontal,
+  ShieldAlert,
+  Check
 } from 'lucide-react';
-import { AccessibilitySettings, GhanaianLanguage } from '../types';
+import { AccessibilitySettings, GhanaianLanguage, TTSConfig } from '../types';
 import { SUPPORTED_LANGUAGES } from '../data/languages';
+import { audioEngine } from '../services/audioEngine';
 
 interface HeaderProps {
   currentLanguage: GhanaianLanguage;
   onLanguageChange: (lang: GhanaianLanguage) => void;
-  onOpenSpeechRepair: () => void;
-  onOpenTTSStudio: () => void;
-  onOpenTwoWayBridge: () => void;
-  onOpenVoiceBanking: () => void;
+  ttsConfig: TTSConfig;
+  onOpenEmergency: () => void;
   onOpenSettings: () => void;
   onStopSpeaking: () => void;
   isSwitchScanningActive: boolean;
@@ -28,201 +27,254 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   currentLanguage,
   onLanguageChange,
-  onOpenSpeechRepair,
-  onOpenTTSStudio,
-  onOpenTwoWayBridge,
-  onOpenVoiceBanking,
+  ttsConfig,
+  onOpenEmergency,
   onOpenSettings,
   onStopSpeaking,
   isSwitchScanningActive,
   isSpeaking,
   theme
 }) => {
-  const isYellowTheme = theme === 'high-contrast-yellow';
-  const isDarkTheme = theme === 'dark';
+  const [isDialectMenuOpen, setIsDialectMenuOpen] = useState(false);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  const currentLang =
+    SUPPORTED_LANGUAGES.find(l => l.id === currentLanguage) || SUPPORTED_LANGUAGES[0];
+
+  const isYellow = theme === 'high-contrast-yellow';
+
+  useEffect(() => {
+    if (!isDialectMenuOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        setIsDialectMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsDialectMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isDialectMenuOpen]);
 
   return (
-    <header
-      className={`border-b transition-colors ${
-        isYellowTheme
-          ? 'bg-black border-yellow-400 text-yellow-300'
-          : isDarkTheme
-          ? 'bg-slate-900 border-slate-800 text-slate-100'
-          : 'bg-white border-slate-200 text-slate-900 shadow-sm'
-      } sticky top-0 z-40 px-3 py-2.5 sm:px-6 sm:py-3.5`}
-    >
-      <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-3">
-        {/* Brand identity */}
-        <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-start">
-          <div className="flex items-center gap-2.5">
-            <div
-              className={`relative flex items-center justify-center w-11 h-11 rounded-2xl shadow-md font-black text-xl ${
-                isYellowTheme
-                  ? 'bg-yellow-400 text-black border-2 border-yellow-200'
-                  : 'bg-gradient-to-tr from-amber-500 via-emerald-600 to-rose-600 text-white'
-              }`}
-            >
-              <span>Yɛ</span>
-              {isSpeaking && (
-                <span className="absolute -top-1 -right-1 flex h-3.5 w-3.5" aria-label="Speaking">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-emerald-500"></span>
-                </span>
-              )}
-            </div>
+    <header className="sticky top-0 z-40">
+      {/* Subtle 2.5px woven Ghana Kente hairline */}
+      <div className="h-[2.5px] w-full kente-hairline opacity-90" />
 
-            <div>
-              <div className="flex items-center flex-wrap gap-2">
-                <h1 className="text-xl sm:text-2xl font-black tracking-tight flex items-center gap-1.5">
-                  <span>Yenkasa</span>
-                  <span
-                    className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
-                      isYellowTheme
-                        ? 'bg-yellow-400 text-black border-yellow-200'
-                        : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
-                    }`}
-                  >
-                    Ghana
-                  </span>
-                </h1>
-                {isSwitchScanningActive && (
-                  <span className="animate-pulse text-xs bg-amber-500 text-black font-extrabold px-2 py-0.5 rounded">
-                    SCANNING ACTIVE
-                  </span>
-                )}
-              </div>
-              <p
-                className={`text-xs font-medium ${
-                  isYellowTheme ? 'text-yellow-200' : 'text-slate-500 dark:text-slate-400'
+      <div
+        className={`backdrop-blur-xl border-b transition-colors ${
+          isYellow
+            ? 'bg-black/95 border-yellow-400 text-yellow-300'
+            : 'bg-[#FAF8F4]/80 dark:bg-[#0A0B0A]/80 border-stone-200/70 dark:border-white/[0.07]'
+        }`}
+      >
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          {/* Left: Minimal Brand Mark + Live Soundwave Pill */}
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 select-none">
+              <div
+                className={`w-9 h-9 rounded-2xl flex items-center justify-center font-display font-extrabold text-base tracking-tight shadow-sm ${
+                  isYellow
+                    ? 'bg-yellow-400 text-black'
+                    : 'bg-[#171512] dark:bg-stone-100 text-[#FAF8F4] dark:text-[#141210]'
                 }`}
               >
-                Assistive Speech Recognition & Native AAC for Ghanaian Languages
-              </p>
-            </div>
-          </div>
-
-          {/* Quick Mobile Language Dropdown */}
-          <div className="md:hidden">
-            <select
-              value={currentLanguage}
-              onChange={e => onLanguageChange(e.target.value as GhanaianLanguage)}
-              aria-label="Select Ghanaian Language"
-              className={`text-xs font-bold border rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-amber-500 ${
-                isYellowTheme
-                  ? 'bg-black text-yellow-300 border-yellow-400'
-                  : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700'
-              }`}
-            >
-              {SUPPORTED_LANGUAGES.map(lang => (
-                <option key={lang.id} value={lang.id}>
-                  {lang.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Language selector & assistive modules */}
-        <div className="flex items-center flex-wrap gap-2 w-full md:w-auto justify-end">
-          {/* Desktop Language Selector */}
-          <div
-            className={`hidden md:flex items-center gap-1.5 p-1 rounded-xl border ${
-              isYellowTheme
-                ? 'bg-black border-yellow-400 text-yellow-300'
-                : 'bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700'
-            }`}
-          >
-            <Globe className={`w-4 h-4 ml-2 ${isYellowTheme ? 'text-yellow-300' : 'text-slate-500'}`} />
-            <select
-              value={currentLanguage}
-              onChange={e => onLanguageChange(e.target.value as GhanaianLanguage)}
-              aria-label="Select Ghanaian Language"
-              className={`text-sm font-semibold bg-transparent border-none outline-none pr-3 py-1 cursor-pointer ${
-                isYellowTheme ? 'text-yellow-300' : 'text-slate-800 dark:text-slate-200'
-              }`}
-            >
-              {SUPPORTED_LANGUAGES.map(lang => (
-                <option
-                  key={lang.id}
-                  value={lang.id}
-                  className="text-slate-900 bg-white dark:bg-slate-900 dark:text-white"
+                Yɛ
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="font-display font-extrabold text-lg sm:text-xl tracking-tight">
+                  Yenkasa
+                </span>
+                <span
+                  className={`hidden sm:inline text-[11px] font-semibold tracking-wide ${
+                    isYellow ? 'text-yellow-200' : 'text-stone-400 dark:text-stone-500'
+                  }`}
                 >
-                  {lang.name} ({lang.localName})
-                </option>
-              ))}
-            </select>
+                  Let&rsquo;s talk
+                </span>
+              </div>
+            </div>
+
+            {isSwitchScanningActive && (
+              <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                Scanning
+              </span>
+            )}
+
+            {/* Animated Speaking Waveform / Instant Stop */}
+            <AnimatePresence>
+              {isSpeaking && (
+                <motion.button
+                  initial={{ opacity: 0, scale: 0.85, x: -8 }}
+                  animate={{ opacity: 1, scale: 1, x: 0 }}
+                  exit={{ opacity: 0, scale: 0.85, x: -8 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+                  onClick={onStopSpeaking}
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold transition shadow-sm ${
+                    isYellow
+                      ? 'bg-yellow-400 text-black'
+                      : 'bg-emerald-900 dark:bg-emerald-500 text-white dark:text-stone-950 hover:bg-rose-700 dark:hover:bg-rose-400'
+                  }`}
+                  title="Tap to stop speaking"
+                  aria-label="Stop speaking"
+                >
+                  <span className="flex items-end gap-[2px] h-3">
+                    {[0, 1, 2, 3].map(bar => (
+                      <motion.span
+                        key={bar}
+                        className="w-[2.5px] rounded-full bg-current"
+                        animate={{ height: ['35%', '100%', '45%', '85%', '35%'] }}
+                        transition={{
+                          duration: 0.75,
+                          repeat: Infinity,
+                          delay: bar * 0.12,
+                          ease: 'easeInOut'
+                        }}
+                      />
+                    ))}
+                  </span>
+                  <span className="hidden sm:inline">Stop</span>
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                </motion.button>
+              )}
+            </AnimatePresence>
           </div>
 
-          {/* Instant Stop Speaking control when audio is playing */}
-          {isSpeaking && (
-            <button
-              onClick={onStopSpeaking}
-              className="flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-extrabold rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition active:scale-95"
-              title="Stop active speech immediately"
-              aria-label="Stop speaking"
+          {/* Right: 3 Calm Precision Controls — Dialect, SOS, Settings */}
+          <div className="flex items-center gap-2">
+            {/* Dialect Switcher Pill + Animated Popover */}
+            <div className="relative" ref={popoverRef}>
+              <motion.button
+                whileTap={{ scale: 0.97 }}
+                onClick={() => setIsDialectMenuOpen(prev => !prev)}
+                aria-expanded={isDialectMenuOpen}
+                aria-haspopup="listbox"
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-full text-xs sm:text-sm font-semibold border transition ${
+                  isYellow
+                    ? 'bg-black border-yellow-400 text-yellow-300 hover:bg-yellow-400 hover:text-black'
+                    : 'bg-white/90 dark:bg-white/[0.06] border-stone-200/90 dark:border-white/[0.1] hover:border-stone-300 dark:hover:border-white/20 text-stone-800 dark:text-stone-100 shadow-sm'
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400 shrink-0" />
+                <span className="max-w-[110px] sm:max-w-none truncate">{currentLang.name}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 opacity-60 transition-transform duration-200 ${
+                    isDialectMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </motion.button>
+
+              <AnimatePresence>
+                {isDialectMenuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+                    className={`hc-panel absolute right-0 mt-2.5 w-80 sm:w-96 rounded-3xl border shadow-2xl overflow-hidden p-2 z-50 ${
+                      isYellow
+                        ? 'bg-black border-yellow-400'
+                        : 'bg-white/95 dark:bg-[#161715]/95 backdrop-blur-xl border-stone-200/80 dark:border-white/10'
+                    }`}
+                  >
+                    <div className="px-3 py-2 flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-widest text-stone-400 hc-muted">
+                        Ghanaian Dialect
+                      </span>
+                      <button
+                        onClick={() =>
+                          void audioEngine.speak(
+                            currentLang.spokenSample,
+                            currentLanguage,
+                            ttsConfig,
+                            currentLang.sampleGreetingEnglish
+                          )
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>Preview voice</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-1 max-h-[65vh] overflow-y-auto">
+                      {SUPPORTED_LANGUAGES.map(lang => {
+                        const isSelected = lang.id === currentLanguage;
+                        return (
+                          <button
+                            key={lang.id}
+                            onClick={() => {
+                              onLanguageChange(lang.id);
+                              setIsDialectMenuOpen(false);
+                            }}
+                            className={`w-full text-left px-3.5 py-2.5 rounded-2xl transition flex items-start justify-between gap-3 ${
+                              isSelected
+                                ? isYellow
+                                  ? 'bg-yellow-400 text-black'
+                                  : 'bg-emerald-900/10 dark:bg-emerald-400/15 text-emerald-950 dark:text-emerald-200'
+                                : isYellow
+                                ? 'hover:bg-yellow-950 text-yellow-300'
+                                : 'hover:bg-stone-100/80 dark:hover:bg-white/[0.05] text-stone-800 dark:text-stone-200'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-sm">{lang.name}</span>
+                                <span className="text-[11px] opacity-65 truncate">
+                                  {lang.dialect}
+                                </span>
+                              </div>
+                              <div className="text-[11px] opacity-70 truncate mt-0.5">
+                                &ldquo;{lang.sampleGreeting}&rdquo; · {lang.region}
+                              </div>
+                            </div>
+                            {isSelected && <Check className="w-4 h-4 shrink-0 mt-1" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* Compact Instant SOS Trigger */}
+            <motion.button
+              whileTap={{ scale: 0.94 }}
+              onClick={onOpenEmergency}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-extrabold tracking-wide border transition ${
+                isYellow
+                  ? 'bg-yellow-400 text-black border-yellow-200'
+                  : 'bg-rose-600/10 hover:bg-rose-600 text-rose-700 hover:text-white dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white border-rose-600/20'
+              }`}
+              title="Open instant emergency cues"
+              aria-label="Open Emergency SOS cues"
             >
-              <VolumeX className="w-4 h-4" />
-              <span>Stop</span>
-            </button>
-          )}
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>SOS</span>
+            </motion.button>
 
-          {/* Dysarthric Speech Repair (ASR) */}
-          <button
-            onClick={onOpenSpeechRepair}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold rounded-xl bg-gradient-to-r from-rose-500 to-amber-600 hover:from-rose-600 hover:to-amber-700 text-white shadow-sm transition active:scale-95"
-            title="Calibrate and repair dysarthric / slurred speech into clear Ghanaian phrases"
-          >
-            <Mic className="w-4 h-4" />
-            <span className="hidden sm:inline">Speech Repair ASR</span>
-            <span className="sm:hidden">Repair</span>
-          </button>
-
-          {/* Ghanaian TTS Studio */}
-          <button
-            onClick={onOpenTTSStudio}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold rounded-xl bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white shadow-sm transition active:scale-95"
-            title="Custom Ghanaian Text-to-Speech Phonetics & Formant Synthesizer"
-          >
-            <Volume2 className="w-4 h-4" />
-            <span className="hidden sm:inline">TTS Studio</span>
-            <span className="sm:hidden">TTS</span>
-          </button>
-
-          {/* Two-Way Dialogue Bridge */}
-          <button
-            onClick={onOpenTwoWayBridge}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition active:scale-95"
-            title="Two-Way Dialogue between Speech Impaired & Caregiver/Doctor"
-          >
-            <MessageSquare className="w-4 h-4" />
-            <span className="hidden sm:inline">2-Way Bridge</span>
-            <span className="sm:hidden">Bridge</span>
-          </button>
-
-          {/* Voice Banking */}
-          <button
-            onClick={onOpenVoiceBanking}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold rounded-xl bg-purple-600 hover:bg-purple-700 text-white shadow-sm transition active:scale-95"
-            title="Voice Banking & Custom AAC Phrases"
-          >
-            <BookmarkCheck className="w-4 h-4" />
-            <span className="hidden sm:inline">Voice Bank</span>
-            <span className="sm:hidden">Bank</span>
-          </button>
-
-          {/* Accessibility Settings */}
-          <button
-            onClick={onOpenSettings}
-            className={`p-2 rounded-xl border transition active:scale-95 ${
-              isYellowTheme
-                ? 'border-yellow-400 text-yellow-300 hover:bg-yellow-400 hover:text-black'
-                : 'border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-            title="Accessibility Settings (Switch Access, Dwell Click, High Contrast, Large Text)"
-            aria-label="Accessibility Settings"
-          >
-            <Sliders className="w-4 h-4" />
-          </button>
+            {/* Minimal Accessibility Drawer Button */}
+            <motion.button
+              whileTap={{ scale: 0.94 }}
+              onClick={onOpenSettings}
+              className={`w-9 h-9 rounded-full flex items-center justify-center border transition ${
+                isYellow
+                  ? 'bg-black border-yellow-400 text-yellow-300 hover:bg-yellow-400 hover:text-black'
+                  : 'bg-white/90 dark:bg-white/[0.06] border-stone-200/90 dark:border-white/[0.1] hover:border-stone-300 dark:hover:border-white/20 text-stone-700 dark:text-stone-200 shadow-sm'
+              }`}
+              title="Accessibility & Display Settings"
+              aria-label="Open Accessibility Settings"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </motion.button>
+          </div>
         </div>
       </div>
     </header>

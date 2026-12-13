@@ -1,31 +1,26 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { MotionConfig, AnimatePresence, motion } from 'framer-motion';
 import { Header } from './components/Header';
+import { NavigationDock } from './components/NavigationDock';
 import { AACBoard } from './components/AACBoard';
 import { SpeechClarifierModal } from './components/SpeechClarifierModal';
 import { TTSStudioModal } from './components/TTSStudioModal';
 import { TwoWayBridgeModal } from './components/TwoWayBridgeModal';
 import { VoiceBankingModal } from './components/VoiceBankingModal';
+import { EmergencyOverlay } from './components/EmergencyOverlay';
 import { AccessibilitySettingsModal } from './components/AccessibilitySettings';
 import {
   AACCategory,
   AACTile,
   AccessibilitySettings,
   GhanaianLanguage,
-  TTSConfig
+  TTSConfig,
+  WorkspaceView
 } from './types';
 import { INITIAL_AAC_VOCABULARY } from './data/aacVocabulary';
 import { SUPPORTED_LANGUAGES } from './data/languages';
 import { voiceBankingService } from './services/voiceBanking';
 import { audioEngine } from './services/audioEngine';
-import {
-  AlertTriangle,
-  AlertCircle,
-  Activity,
-  Compass,
-  Volume2,
-  Code2,
-  ShieldCheck
-} from 'lucide-react';
 
 const PREFERENCES_STORAGE_KEY = 'yenkasa_preferences_v1';
 
@@ -90,7 +85,7 @@ function loadStoredPreferences(): StoredPreferences {
       };
     }
   } catch {
-    // Ignore storage read errors and fall back to defaults
+    // Fall back safely to defaults
   }
 
   return {
@@ -100,55 +95,52 @@ function loadStoredPreferences(): StoredPreferences {
   };
 }
 
-const EMERGENCY_SOS_IDS = ['emg-help-now', 'emg-fall', 'emg-choke'] as const;
-const EMERGENCY_SOS_TILES = EMERGENCY_SOS_IDS.map(
-  id => INITIAL_AAC_VOCABULARY.find(t => t.id === id)!
-);
+const VIEW_TRANSITION = {
+  initial: { opacity: 0, y: 12, filter: 'blur(4px)' },
+  animate: { opacity: 1, y: 0, filter: 'blur(0px)' },
+  exit: { opacity: 0, y: -8, filter: 'blur(4px)' },
+  transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] as const }
+};
 
 export const App: React.FC = () => {
   const [initialPrefs] = useState<StoredPreferences>(() => loadStoredPreferences());
 
-  // Primary application state (persisted)
-  const [currentLanguage, setCurrentLanguage] = useState<GhanaianLanguage>(initialPrefs.currentLanguage);
+  // Persisted state
+  const [currentLanguage, setCurrentLanguage] = useState<GhanaianLanguage>(
+    initialPrefs.currentLanguage
+  );
   const [ttsConfig, setTtsConfig] = useState<TTSConfig>(initialPrefs.ttsConfig);
-  const [accessibility, setAccessibility] = useState<AccessibilitySettings>(initialPrefs.accessibility);
+  const [accessibility, setAccessibility] = useState<AccessibilitySettings>(
+    initialPrefs.accessibility
+  );
+
+  // Workspace view & overlay state
+  const [activeView, setActiveView] = useState<WorkspaceView>('board');
+  const [isEmergencyOpen, setIsEmergencyOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   // AAC board & audio state
-  const [customTiles, setCustomTiles] = useState<AACTile[]>(() => voiceBankingService.getAsAACTiles());
+  const [customTiles, setCustomTiles] = useState<AACTile[]>(() =>
+    voiceBankingService.getAsAACTiles()
+  );
   const [selectedCategory, setSelectedCategory] = useState<AACCategory>('all');
   const [sentenceTiles, setSentenceTiles] = useState<AACTile[]>([]);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(() => audioEngine.getSpeakingState());
-
-  // Modals state
-  const [isSpeechRepairOpen, setIsSpeechRepairOpen] = useState(false);
-  const [isTTSStudioOpen, setIsTTSStudioOpen] = useState(false);
-  const [isTwoWayBridgeOpen, setIsTwoWayBridgeOpen] = useState(false);
-  const [isVoiceBankingOpen, setIsVoiceBankingOpen] = useState(false);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-
-  // Switch scanning index (tracks filteredTiles directly)
   const [activeScanIndex, setActiveScanIndex] = useState(0);
 
-  const anyModalOpen =
-    isSpeechRepairOpen ||
-    isTTSStudioOpen ||
-    isTwoWayBridgeOpen ||
-    isVoiceBankingOpen ||
-    isSettingsOpen;
+  const anyOverlayOpen = isEmergencyOpen || isSettingsOpen;
 
-  // Combined vocabulary (Custom Banked + Preset)
   const allTiles = useMemo<AACTile[]>(
     () => [...customTiles, ...INITIAL_AAC_VOCABULARY],
     [customTiles]
   );
 
-  // Filtered tiles currently visible on the AAC grid
   const filteredTiles = useMemo<AACTile[]>(() => {
     if (selectedCategory === 'all') return allTiles;
     return allTiles.filter(tile => tile.category === selectedCategory);
   }, [allTiles, selectedCategory]);
 
-  // Persist user preferences cleanly
+  // Persist user preferences
   useEffect(() => {
     try {
       const payload: StoredPreferences = {
@@ -158,21 +150,20 @@ export const App: React.FC = () => {
       };
       localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(payload));
     } catch {
-      // Ignore storage write errors (e.g. private browsing restrictions)
+      // Ignore storage write errors
     }
   }, [currentLanguage, ttsConfig, accessibility]);
 
-  // Subscribe to live speaking state from audioEngine
+  // Live audio speaking subscription
   useEffect(() => {
     return audioEngine.subscribe(setIsSpeaking);
   }, []);
 
-  // Refresh custom cards when modified
   const handleCustomCardsChanged = useCallback(() => {
     setCustomTiles(voiceBankingService.getAsAACTiles());
   }, []);
 
-  // Unified tile activation: adds to sentence bar, plays authentic voice clip or Ghanaian TTS, haptics
+  // Unified tile activation: authentic voice clip or Ghanaian TTS + sentence bar + haptic
   const handleActivateTile = useCallback(
     (tile: AACTile) => {
       setSentenceTiles(prev => [...prev, tile]);
@@ -190,12 +181,20 @@ export const App: React.FC = () => {
         );
       }
 
-      if (accessibility.hapticFeedback && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-        navigator.vibrate(40);
+      if (
+        accessibility.hapticFeedback &&
+        typeof navigator !== 'undefined' &&
+        'vibrate' in navigator
+      ) {
+        navigator.vibrate(35);
       }
     },
     [accessibility.hapticFeedback, currentLanguage, ttsConfig]
   );
+
+  const handleRemoveSentenceTile = useCallback((index: number) => {
+    setSentenceTiles(prev => prev.filter((_, idx) => idx !== index));
+  }, []);
 
   const handleBackspaceSentence = useCallback(() => {
     setSentenceTiles(prev => prev.slice(0, -1));
@@ -206,7 +205,7 @@ export const App: React.FC = () => {
     audioEngine.stop();
   }, []);
 
-  // Sync theme with document element
+  // Sync root theme class
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove('dark', 'theme-high-contrast');
@@ -218,14 +217,19 @@ export const App: React.FC = () => {
     }
   }, [accessibility.theme]);
 
-  // Reset scan index whenever visible tile list changes
+  // Reset scan cursor when filtered grid changes
   useEffect(() => {
     setActiveScanIndex(0);
-  }, [selectedCategory, filteredTiles.length]);
+  }, [selectedCategory, filteredTiles.length, activeView]);
 
-  // Switch-Access Auto Scanning Timer Loop (synced to visible filteredTiles, paused when modals open)
+  // Switch-Access Auto Scanning (active only on Board when overlays are closed)
   useEffect(() => {
-    if (!accessibility.switchScanningEnabled || anyModalOpen || filteredTiles.length === 0) {
+    if (
+      !accessibility.switchScanningEnabled ||
+      activeView !== 'board' ||
+      anyOverlayOpen ||
+      filteredTiles.length === 0
+    ) {
       return;
     }
 
@@ -244,18 +248,23 @@ export const App: React.FC = () => {
     accessibility.switchScanningEnabled,
     accessibility.scanSpeedMs,
     accessibility.auditoryPrompt,
-    anyModalOpen,
+    activeView,
+    anyOverlayOpen,
     filteredTiles.length
   ]);
 
-  // Switch-Access Keyboard Handler (Space / Enter trigger on visible filtered tile)
+  // Switch-Access Keyboard Trigger
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (!accessibility.switchScanningEnabled || anyModalOpen || filteredTiles.length === 0) {
+      if (
+        !accessibility.switchScanningEnabled ||
+        activeView !== 'board' ||
+        anyOverlayOpen ||
+        filteredTiles.length === 0
+      ) {
         return;
       }
 
-      // Never hijack typing inside inputs, textareas, or selects
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -278,7 +287,8 @@ export const App: React.FC = () => {
     },
     [
       accessibility.switchScanningEnabled,
-      anyModalOpen,
+      activeView,
+      anyOverlayOpen,
       activeScanIndex,
       filteredTiles,
       handleActivateTile
@@ -290,260 +300,129 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleKeyDown]);
 
-  const currentLangDetails =
-    SUPPORTED_LANGUAGES.find(l => l.id === currentLanguage) || SUPPORTED_LANGUAGES[0];
+  // Scroll gently to top on studio view switch
+  const handleChangeView = useCallback((view: WorkspaceView) => {
+    setActiveView(view);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   const isHighContrast = accessibility.theme === 'high-contrast-yellow';
 
-  const speakEmergencyTile = (tile: AACTile, repeat = false) => {
-    const phrase = tile.translations[currentLanguage] || tile.translations['twi-asante'];
-    void audioEngine.speak(
-      phrase,
-      currentLanguage,
-      { ...ttsConfig, repeatPhrase: repeat || ttsConfig.repeatPhrase },
-      tile.english,
-      tile.phonetics?.[currentLanguage]
-    );
-  };
-
   return (
-    <div
-      className={`min-h-screen flex flex-col transition-colors ${
-        isHighContrast
-          ? 'bg-black text-yellow-300'
-          : accessibility.theme === 'dark'
-          ? 'bg-slate-950 text-slate-100'
-          : 'bg-slate-50 text-slate-900'
-      }`}
-    >
-      {/* 1. Header with Language Selector & Innovation Links */}
-      <Header
-        currentLanguage={currentLanguage}
-        onLanguageChange={setCurrentLanguage}
-        onOpenSpeechRepair={() => setIsSpeechRepairOpen(true)}
-        onOpenTTSStudio={() => setIsTTSStudioOpen(true)}
-        onOpenTwoWayBridge={() => setIsTwoWayBridgeOpen(true)}
-        onOpenVoiceBanking={() => setIsVoiceBankingOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onStopSpeaking={() => audioEngine.stop()}
-        isSwitchScanningActive={accessibility.switchScanningEnabled}
-        isSpeaking={isSpeaking}
-        theme={accessibility.theme}
-      />
-
-      {/* 2. Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-6 space-y-4">
-        {/* Region & Cultural Context Banner */}
-        <div
-          className={`flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-2xl border ${
-            isHighContrast
-              ? 'bg-black border-yellow-400 text-yellow-300'
-              : 'bg-gradient-to-r from-amber-500/10 via-emerald-500/10 to-rose-500/10 border-amber-500/20'
-          }`}
-        >
-          <div className="flex items-center gap-3">
-            <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold ${
-                isHighContrast
-                  ? 'bg-yellow-400 text-black'
-                  : 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
-              }`}
-            >
-              <Compass className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center flex-wrap gap-2">
-                <span className="font-extrabold text-sm sm:text-base">
-                  Active Dialect: {currentLangDetails.name} ({currentLangDetails.localName})
-                </span>
-                <span
-                  className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                    isHighContrast
-                      ? 'bg-yellow-400 text-black'
-                      : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  {currentLangDetails.dialect}
-                </span>
-              </div>
-              <p
-                className={`text-xs ${
-                  isHighContrast ? 'text-yellow-200' : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                Spoken across {currentLangDetails.region} • Greeting: &ldquo;
-                {currentLangDetails.sampleGreeting}&rdquo; ({currentLangDetails.sampleGreetingEnglish})
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-            <button
-              onClick={() =>
-                void audioEngine.speak(
-                  currentLangDetails.spokenSample,
-                  currentLanguage,
-                  ttsConfig,
-                  currentLangDetails.sampleGreetingEnglish
-                )
-              }
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold shadow-sm transition active:scale-95 ${
-                isHighContrast
-                  ? 'bg-black text-yellow-300 border-yellow-400 hover:bg-yellow-400 hover:text-black'
-                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <Volume2 className="w-3.5 h-3.5 text-amber-500" />
-              <span>Listen to Dialect</span>
-            </button>
-          </div>
-        </div>
-
-        {/* 3. Primary AAC Board & Sentence Builder */}
-        <AACBoard
-          filteredTiles={filteredTiles}
-          selectedCategory={selectedCategory}
-          onCategoryChange={setSelectedCategory}
-          sentenceTiles={sentenceTiles}
-          onActivateTile={handleActivateTile}
-          onBackspace={handleBackspaceSentence}
-          onClear={handleClearSentence}
-          currentLanguage={currentLanguage}
-          ttsConfig={ttsConfig}
-          accessibility={accessibility}
-          activeScanIndex={activeScanIndex}
-          onOpenVoiceBanking={() => setIsVoiceBankingOpen(true)}
-        />
-
-        {/* 4. Quick Emergency / SOS Bar (Localized to Active Dialect) */}
-        <div
-          className={`p-3 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-3 ${
-            isHighContrast
-              ? 'bg-black border-yellow-400 text-yellow-300'
-              : 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900'
-          }`}
-        >
-          <div
-            className={`flex items-center gap-2 font-bold text-xs uppercase tracking-wider ${
-              isHighContrast ? 'text-yellow-300' : 'text-rose-700 dark:text-rose-300'
-            }`}
-          >
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>Instant Emergency Cues ({currentLangDetails.name}):</span>
-          </div>
-
-          <div className="flex items-center flex-wrap gap-2 w-full sm:w-auto">
-            {EMERGENCY_SOS_TILES.map((tile, idx) => {
-              const phrase = tile.translations[currentLanguage] || tile.translations['twi-asante'];
-              const Icon = idx === 0 ? AlertTriangle : idx === 1 ? AlertCircle : Activity;
-              const bgClass = isHighContrast
-                ? 'bg-yellow-400 hover:bg-yellow-300 text-black border border-yellow-200'
-                : idx === 0
-                ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                : idx === 1
-                ? 'bg-rose-700 hover:bg-rose-800 text-white'
-                : 'bg-rose-800 hover:bg-rose-900 text-white';
-
-              return (
-                <button
-                  key={tile.id}
-                  onClick={() => speakEmergencyTile(tile, idx === 0)}
-                  className={`flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl font-extrabold text-xs shadow-sm transition active:scale-95 ${bgClass}`}
-                  title={`${phrase} — ${tile.english}`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate max-w-[200px]">{phrase}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </main>
-
-      {/* 5. Footer */}
-      <footer
-        className={`mt-8 border-t py-6 px-4 text-center text-xs space-y-2 ${
+    <MotionConfig reducedMotion="user">
+      <div
+        className={`min-h-screen flex flex-col studio-ambient transition-colors duration-300 ${
           isHighContrast
-            ? 'border-yellow-400 bg-black text-yellow-300'
-            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-500'
+            ? 'bg-black text-yellow-300'
+            : accessibility.theme === 'dark'
+            ? 'bg-[#0A0B0A] text-[#F4F2ED]'
+            : 'bg-[#FAF8F4] text-[#171512]'
         }`}
       >
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span
-              className={`font-extrabold ${
-                isHighContrast ? 'text-yellow-300' : 'text-slate-800 dark:text-slate-200'
-              }`}
-            >
-              Yenkasa (Yɛnkasa)
-            </span>
-            <span>•</span>
-            <span>Empowering Speech Impaired Individuals in Ghanaian Languages</span>
-          </div>
+        {/* Minimal Precision Top Bar */}
+        <Header
+          currentLanguage={currentLanguage}
+          onLanguageChange={setCurrentLanguage}
+          ttsConfig={ttsConfig}
+          onOpenEmergency={() => setIsEmergencyOpen(true)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onStopSpeaking={() => audioEngine.stop()}
+          isSwitchScanningActive={accessibility.switchScanningEnabled}
+          isSpeaking={isSpeaking}
+          theme={accessibility.theme}
+        />
 
-          <div className="flex items-center gap-4">
-            <a
-              href="https://github.com/davidselorm/yenkasa"
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`flex items-center gap-1 font-bold transition ${
-                isHighContrast
-                  ? 'text-yellow-300 hover:underline'
-                  : 'text-slate-700 dark:text-slate-300 hover:text-emerald-600'
-              }`}
-            >
-              <Code2 className="w-4 h-4" />
-              <span>GitHub Repository</span>
-            </a>
-            <span
-              className={`flex items-center gap-1 font-semibold ${
-                isHighContrast ? 'text-yellow-300' : 'text-emerald-600'
-              }`}
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Offline-First PWA</span>
-            </span>
-          </div>
-        </div>
-      </footer>
+        {/* Spacious Animated Main Studio Canvas */}
+        <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-28 sm:pb-32">
+          <AnimatePresence mode="wait">
+            {activeView === 'board' && (
+              <motion.div key="board" {...VIEW_TRANSITION}>
+                <AACBoard
+                  filteredTiles={filteredTiles}
+                  selectedCategory={selectedCategory}
+                  onCategoryChange={setSelectedCategory}
+                  sentenceTiles={sentenceTiles}
+                  onActivateTile={handleActivateTile}
+                  onRemoveSentenceTile={handleRemoveSentenceTile}
+                  onBackspace={handleBackspaceSentence}
+                  onClear={handleClearSentence}
+                  currentLanguage={currentLanguage}
+                  ttsConfig={ttsConfig}
+                  accessibility={accessibility}
+                  activeScanIndex={activeScanIndex}
+                  onOpenVoiceBanking={() => handleChangeView('voices')}
+                />
+              </motion.div>
+            )}
 
-      {/* Modals */}
-      <SpeechClarifierModal
-        isOpen={isSpeechRepairOpen}
-        onClose={() => setIsSpeechRepairOpen(false)}
-        currentLanguage={currentLanguage}
-        ttsConfig={ttsConfig}
-      />
+            {activeView === 'clarify' && (
+              <motion.div key="clarify" {...VIEW_TRANSITION}>
+                <SpeechClarifierModal
+                  currentLanguage={currentLanguage}
+                  ttsConfig={ttsConfig}
+                  theme={accessibility.theme}
+                />
+              </motion.div>
+            )}
 
-      <TTSStudioModal
-        isOpen={isTTSStudioOpen}
-        onClose={() => setIsTTSStudioOpen(false)}
-        currentLanguage={currentLanguage}
-        onLanguageChange={setCurrentLanguage}
-        ttsConfig={ttsConfig}
-        onTTSConfigChange={setTtsConfig}
-      />
+            {activeView === 'speak' && (
+              <motion.div key="speak" {...VIEW_TRANSITION}>
+                <TTSStudioModal
+                  currentLanguage={currentLanguage}
+                  onLanguageChange={setCurrentLanguage}
+                  ttsConfig={ttsConfig}
+                  onTTSConfigChange={setTtsConfig}
+                  theme={accessibility.theme}
+                />
+              </motion.div>
+            )}
 
-      <TwoWayBridgeModal
-        isOpen={isTwoWayBridgeOpen}
-        onClose={() => setIsTwoWayBridgeOpen(false)}
-        currentLanguage={currentLanguage}
-        ttsConfig={ttsConfig}
-      />
+            {activeView === 'bridge' && (
+              <motion.div key="bridge" {...VIEW_TRANSITION}>
+                <TwoWayBridgeModal
+                  currentLanguage={currentLanguage}
+                  ttsConfig={ttsConfig}
+                  theme={accessibility.theme}
+                />
+              </motion.div>
+            )}
 
-      <VoiceBankingModal
-        isOpen={isVoiceBankingOpen}
-        onClose={() => setIsVoiceBankingOpen(false)}
-        currentLanguage={currentLanguage}
-        onCardAdded={handleCustomCardsChanged}
-      />
+            {activeView === 'voices' && (
+              <motion.div key="voices" {...VIEW_TRANSITION}>
+                <VoiceBankingModal
+                  currentLanguage={currentLanguage}
+                  onCardAdded={handleCustomCardsChanged}
+                  theme={accessibility.theme}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </main>
 
-      <AccessibilitySettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        settings={accessibility}
-        onSettingsChange={setAccessibility}
-      />
-    </div>
+        {/* Floating Spatial Navigation Dock */}
+        <NavigationDock
+          activeView={activeView}
+          onChangeView={handleChangeView}
+          theme={accessibility.theme}
+        />
+
+        {/* Dedicated Full-Focus Emergency SOS Overlay */}
+        <EmergencyOverlay
+          isOpen={isEmergencyOpen}
+          onClose={() => setIsEmergencyOpen(false)}
+          currentLanguage={currentLanguage}
+          ttsConfig={ttsConfig}
+          theme={accessibility.theme}
+        />
+
+        {/* Slide-Over Accessibility Drawer */}
+        <AccessibilitySettingsModal
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          settings={accessibility}
+          onSettingsChange={setAccessibility}
+        />
+      </div>
+    </MotionConfig>
   );
 };

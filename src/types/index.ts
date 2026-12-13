@@ -1,3 +1,5 @@
+export type WorkspaceView = 'board' | 'clarify' | 'speak' | 'bridge' | 'voices';
+
 export type GhanaianLanguage =
   | 'twi-asante'
   | 'twi-akuapem'

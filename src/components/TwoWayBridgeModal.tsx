@@ -1,23 +1,22 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
-  X,
   Mic,
   MicOff,
   Volume2,
   Send,
-  HeartHandshake,
   AlertCircle,
   RotateCcw
 } from 'lucide-react';
-import { GhanaianLanguage, TTSConfig, DialogueMessage } from '../types';
+import { AccessibilitySettings, GhanaianLanguage, TTSConfig, DialogueMessage } from '../types';
+import { SUPPORTED_LANGUAGES } from '../data/languages';
 import { speechRepairASR } from '../services/speechRepairASR';
 import { audioEngine } from '../services/audioEngine';
 
-interface TwoWayBridgeModalProps {
-  isOpen: boolean;
-  onClose: () => void;
+interface TwoWayBridgeViewProps {
   currentLanguage: GhanaianLanguage;
   ttsConfig: TTSConfig;
+  theme: AccessibilitySettings['theme'];
 }
 
 const LOCALIZED_QUICK_REPLIES: Record<GhanaianLanguage, Array<{ text: string; eng: string }>> = {
@@ -104,7 +103,7 @@ function createStarterMessages(lang: GhanaianLanguage): DialogueMessage[] {
     {
       id: `starter-1-${lang}`,
       sender: 'partner',
-      senderName: 'Caregiver / Doctor',
+      senderName: 'Caregiver / Partner',
       textGhanaian: partnerText,
       textEnglish: 'How are you feeling today? Do you want food or water?',
       language: lang,
@@ -113,7 +112,7 @@ function createStarterMessages(lang: GhanaianLanguage): DialogueMessage[] {
     {
       id: `starter-2-${lang}`,
       sender: 'impaired-user',
-      senderName: 'You (Assistive Voice)',
+      senderName: 'You',
       textGhanaian: userText,
       textEnglish: 'I have a slight headache, I need cold water',
       language: lang,
@@ -123,11 +122,10 @@ function createStarterMessages(lang: GhanaianLanguage): DialogueMessage[] {
   ];
 }
 
-export const TwoWayBridgeModal: React.FC<TwoWayBridgeModalProps> = ({
-  isOpen,
-  onClose,
+export const TwoWayBridgeModal: React.FC<TwoWayBridgeViewProps> = ({
   currentLanguage,
-  ttsConfig
+  ttsConfig,
+  theme
 }) => {
   const [messages, setMessages] = useState<DialogueMessage[]>(() =>
     createStarterMessages(currentLanguage)
@@ -139,6 +137,10 @@ export const TwoWayBridgeModal: React.FC<TwoWayBridgeModalProps> = ({
 
   const stopPartnerListeningRef = useRef<(() => void) | null>(null);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
+
+  const isYellow = theme === 'high-contrast-yellow';
+  const langName =
+    SUPPORTED_LANGUAGES.find(l => l.id === currentLanguage)?.name || 'Asante Twi';
 
   const quickUserReplies = useMemo(
     () => LOCALIZED_QUICK_REPLIES[currentLanguage] || LOCALIZED_QUICK_REPLIES['twi-asante'],
@@ -153,17 +155,12 @@ export const TwoWayBridgeModal: React.FC<TwoWayBridgeModalProps> = ({
     setIsPartnerListening(false);
   }, []);
 
-  // Stop partner SpeechRecognition whenever modal closes or unmounts
   useEffect(() => {
-    if (!isOpen) {
-      stopPartnerMic();
-    }
     return () => {
       stopPartnerMic();
     };
-  }, [isOpen, stopPartnerMic]);
+  }, [stopPartnerMic]);
 
-  // Keep starter sample synced to selected language if user hasn't sent real messages yet
   useEffect(() => {
     setMessages(prev => {
       const onlyStarters = prev.every(m => m.id.startsWith('starter-'));
@@ -171,21 +168,17 @@ export const TwoWayBridgeModal: React.FC<TwoWayBridgeModalProps> = ({
     });
   }, [currentLanguage]);
 
-  // Scroll to newest message
   useEffect(() => {
-    if (isOpen) {
-      streamEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [messages.length, isOpen]);
+    streamEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length]);
 
-  // Send message from Impaired User
   const handleSendUserMessage = (text: string, english = '') => {
     if (!text.trim()) return;
 
     const newMsg: DialogueMessage = {
       id: `${Date.now()}`,
       sender: 'impaired-user',
-      senderName: 'You (Assistive Voice)',
+      senderName: 'You',
       textGhanaian: text.trim(),
       textEnglish: english || text.trim(),
       language: currentLanguage,
@@ -195,18 +188,16 @@ export const TwoWayBridgeModal: React.FC<TwoWayBridgeModalProps> = ({
 
     setMessages(prev => [...prev, newMsg]);
     setUserInput('');
-
     void audioEngine.speak(text.trim(), currentLanguage, ttsConfig, english || undefined);
   };
 
-  // Send message from Conversation Partner
   const handleSendPartnerMessage = (text: string) => {
     if (!text.trim()) return;
 
     const newMsg: DialogueMessage = {
       id: `${Date.now()}`,
       sender: 'partner',
-      senderName: 'Partner / Caregiver',
+      senderName: 'Partner',
       textGhanaian: text.trim(),
       textEnglish: text.trim(),
       language: currentLanguage,
@@ -218,7 +209,6 @@ export const TwoWayBridgeModal: React.FC<TwoWayBridgeModalProps> = ({
     setPartnerError(null);
   };
 
-  // Listen to Partner via microphone ASR with real stop/cleanup
   const handleTogglePartnerListen = () => {
     if (isPartnerListening) {
       stopPartnerMic();
@@ -245,214 +235,186 @@ export const TwoWayBridgeModal: React.FC<TwoWayBridgeModalProps> = ({
     );
   };
 
-  const handleResetConversation = () => {
-    setMessages(createStarterMessages(currentLanguage));
-    setPartnerError(null);
-  };
-
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-fade-in">
-      <div className="hc-modal relative w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-        {/* Header */}
-        <div className="hc-surface flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-purple-600 flex items-center justify-center text-white">
-              <HeartHandshake className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-                <span>Two-Way Ghanaian Dialogue Bridge</span>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">
-                  Real-time
-                </span>
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Connects speech-impaired individuals with nurses, family, market sellers, and doctors
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1">
-            <button
-              onClick={handleResetConversation}
-              title="Reset dialogue"
-              aria-label="Reset dialogue"
-              className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-800 transition"
-            >
-              <RotateCcw className="w-4 h-4" />
-            </button>
-            <button
-              onClick={onClose}
-              aria-label="Close Two-Way Bridge"
-              className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-800 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
+    <div className="max-w-3xl mx-auto space-y-5 py-2">
+      {/* Calm Header */}
+      <div className="flex items-end justify-between gap-3 px-1">
+        <div>
+          <span className="text-[11px] font-bold uppercase tracking-[0.2em] text-indigo-600 dark:text-indigo-400 hc-muted">
+            Two-Way Bridge · {langName}
+          </span>
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">
+            Live conversation.
+          </h1>
         </div>
+        <button
+          onClick={() => {
+            setMessages(createStarterMessages(currentLanguage));
+            setPartnerError(null);
+          }}
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-500 hover:text-stone-900 dark:hover:text-white px-3 py-1.5 rounded-full hover:bg-stone-200/60 dark:hover:bg-white/10 transition"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span>Reset</span>
+        </button>
+      </div>
 
-        {/* Dialogue Stream */}
-        <div className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4 bg-slate-50/50 dark:bg-slate-950/30">
-          {messages.map(msg => {
-            const isUser = msg.sender === 'impaired-user';
-
-            return (
-              <div
-                key={msg.id}
-                className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
-              >
-                <div className="text-[11px] font-bold text-slate-400 mb-1 px-1 flex items-center gap-1.5">
-                  <span>{msg.senderName}</span>
-                  <span>•</span>
-                  <span>{msg.timestamp}</span>
-                </div>
-
-                <div
-                  className={`max-w-[85%] sm:max-w-[75%] p-4 rounded-2xl shadow-sm ${
-                    isUser
-                      ? 'bg-gradient-to-tr from-emerald-600 to-teal-600 text-white rounded-br-none'
-                      : 'hc-surface bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-bl-none'
-                  }`}
+      {/* Main Conversation Container */}
+      <div
+        className={`hc-panel rounded-[2rem] border shadow-tactile overflow-hidden flex flex-col ${
+          isYellow
+            ? 'bg-black border-2 border-yellow-400'
+            : 'bg-white dark:bg-[#141513] border-stone-200/80 dark:border-white/[0.08]'
+        }`}
+      >
+        {/* Oversized Readable Stream */}
+        <div className="p-5 sm:p-7 space-y-5 min-h-[300px] max-h-[48vh] overflow-y-auto">
+          <AnimatePresence initial={false}>
+            {messages.map(msg => {
+              const isUser = msg.sender === 'impaired-user';
+              return (
+                <motion.div
+                  key={msg.id}
+                  initial={{ opacity: 0, y: 12, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ type: 'spring', stiffness: 400, damping: 28 }}
+                  className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                 >
-                  <div className="text-base sm:text-lg font-black leading-snug">
-                    {msg.textGhanaian}
-                  </div>
-                  {msg.textEnglish && msg.textEnglish !== msg.textGhanaian && (
-                    <div
-                      className={`text-xs mt-1 font-medium ${
-                        isUser ? 'text-emerald-100' : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {msg.textEnglish}
-                    </div>
-                  )}
+                  <span className="text-[11px] font-semibold text-stone-400 hc-muted mb-1.5 px-1">
+                    {msg.senderName} · {msg.timestamp}
+                  </span>
 
-                  {/* Audio Replay Button */}
-                  <div className="mt-2 flex items-center justify-end">
-                    <button
-                      onClick={() =>
-                        void audioEngine.speak(
-                          msg.textGhanaian,
-                          msg.language || currentLanguage,
-                          ttsConfig,
-                          msg.textEnglish !== msg.textGhanaian ? msg.textEnglish : undefined
-                        )
-                      }
-                      className={`p-1.5 rounded-lg flex items-center gap-1 text-xs font-bold transition ${
-                        isUser
-                          ? 'bg-emerald-700/60 hover:bg-emerald-700 text-white'
-                          : 'bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 text-slate-700 dark:text-slate-200'
-                      }`}
-                      title="Speak phrase aloud"
-                    >
-                      <Volume2 className="w-3.5 h-3.5" />
-                      <span>Hear</span>
-                    </button>
+                  <div
+                    className={`max-w-[88%] sm:max-w-[78%] rounded-3xl px-5 py-4 ${
+                      isUser
+                        ? isYellow
+                          ? 'bg-yellow-400 text-black rounded-br-md'
+                          : 'bg-[#065F46] dark:bg-emerald-500 text-white dark:text-stone-950 rounded-br-md'
+                        : isYellow
+                        ? 'bg-black border-2 border-yellow-400 text-yellow-300 rounded-bl-md'
+                        : 'bg-[#FAF8F4] dark:bg-white/[0.06] text-stone-900 dark:text-stone-100 border border-stone-200/80 dark:border-white/[0.08] rounded-bl-md'
+                    }`}
+                  >
+                    <div className="font-display text-lg sm:text-xl font-bold leading-snug">
+                      {msg.textGhanaian}
+                    </div>
+                    {msg.textEnglish && msg.textEnglish !== msg.textGhanaian && (
+                      <div className="text-xs opacity-75 mt-1 font-medium">{msg.textEnglish}</div>
+                    )}
+                    <div className="mt-2.5 flex justify-end">
+                      <button
+                        onClick={() =>
+                          void audioEngine.speak(
+                            msg.textGhanaian,
+                            msg.language || currentLanguage,
+                            ttsConfig,
+                            msg.textEnglish !== msg.textGhanaian ? msg.textEnglish : undefined
+                          )
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] font-bold opacity-80 hover:opacity-100 transition"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>Hear</span>
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </div>
-            );
-          })}
+                </motion.div>
+              );
+            })}
+          </AnimatePresence>
           <div ref={streamEndRef} />
         </div>
 
-        {/* User Quick Tap Response Section (Localized) */}
-        <div className="hc-surface p-3 bg-slate-100 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-700">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-            Quick User Responses (Tap to Speak):
-          </div>
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-            {quickUserReplies.map((reply, i) => (
-              <button
-                key={i}
+        {/* Localized Quick Replies */}
+        <div className="px-5 py-3 border-t border-stone-200/70 dark:border-white/[0.08] bg-[#FAF8F4]/70 dark:bg-white/[0.02]">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+            {quickUserReplies.map((reply, idx) => (
+              <motion.button
+                key={idx}
+                whileTap={{ scale: 0.95 }}
                 onClick={() => handleSendUserMessage(reply.text, reply.eng)}
                 title={reply.eng}
-                className="hc-surface px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold whitespace-nowrap shadow-sm transition active:scale-95"
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition ${
+                  isYellow
+                    ? 'bg-black border-yellow-400 text-yellow-300 hover:bg-yellow-400 hover:text-black'
+                    : 'bg-white dark:bg-[#1A1B19] border-stone-200/90 dark:border-white/10 hover:border-emerald-600/50 text-stone-800 dark:text-stone-200'
+                }`}
               >
                 {reply.text}
-              </button>
+              </motion.button>
             ))}
           </div>
         </div>
 
-        {/* Inline error notice for Partner ASR if unsupported/denied */}
+        {/* Partner ASR Inline Error */}
         {partnerError && (
-          <div className="px-4 pt-3 bg-white dark:bg-slate-900">
-            <div className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 text-xs font-semibold">
+          <div className="px-5 pt-3">
+            <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs font-semibold">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{partnerError}</span>
             </div>
           </div>
         )}
 
-        {/* Dual Input Panels: User Typing vs Partner Mic + Text Fallback */}
-        <div className="hc-surface p-4 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-3">
-          {/* Left: Speech Impaired User Input */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-              Your Message (Speaks Aloud):
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={userInput}
-                onChange={e => setUserInput(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && handleSendUserMessage(userInput)}
-                placeholder="Type response in Ghanaian language..."
-                className="hc-input flex-1 p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-semibold outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-              <button
-                onClick={() => handleSendUserMessage(userInput)}
-                disabled={!userInput.trim()}
-                aria-label="Send and speak your message"
-                className="p-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition disabled:opacity-40"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </div>
+        {/* Unified Dual Input Bar */}
+        <div className="p-4 sm:p-5 border-t border-stone-200/70 dark:border-white/[0.08] grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {/* User Speak Input */}
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={userInput}
+              onChange={e => setUserInput(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && handleSendUserMessage(userInput)}
+              placeholder="Your reply (speaks aloud)..."
+              className="hc-input flex-1 px-4 py-2.5 rounded-full border border-stone-200 dark:border-white/10 bg-[#FAF8F4] dark:bg-white/[0.05] text-sm font-medium outline-none focus:border-emerald-600"
+            />
+            <motion.button
+              whileTap={{ scale: 0.92 }}
+              onClick={() => handleSendUserMessage(userInput)}
+              disabled={!userInput.trim()}
+              aria-label="Send and speak your reply"
+              className={`p-2.5 rounded-full transition disabled:opacity-35 ${
+                isYellow
+                  ? 'bg-yellow-400 text-black'
+                  : 'bg-[#065F46] dark:bg-emerald-400 text-white dark:text-stone-950'
+              }`}
+            >
+              <Send className="w-4 h-4" />
+            </motion.button>
           </div>
 
-          {/* Right: Caregiver / Partner Input (Mic + Text Fallback) */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
-              Partner / Caregiver (Speak or Type):
-            </label>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleTogglePartnerListen}
-                title={isPartnerListening ? 'Stop listening' : 'Listen via microphone'}
-                aria-label={isPartnerListening ? 'Stop listening to partner' : 'Listen to partner'}
-                className={`p-2.5 rounded-xl font-bold text-white shadow transition active:scale-95 shrink-0 ${
-                  isPartnerListening
-                    ? 'bg-rose-600 animate-pulse'
-                    : 'bg-indigo-600 hover:bg-indigo-700'
-                }`}
-              >
-                {isPartnerListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-              </button>
-              <input
-                type="text"
-                value={partnerInput}
-                onChange={e => setPartnerInput(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && handleSendPartnerMessage(partnerInput)}
-                placeholder={
-                  isPartnerListening
-                    ? 'Listening to partner...'
-                    : 'Or type partner message...'
-                }
-                className="hc-input flex-1 p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-semibold outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-              <button
-                onClick={() => handleSendPartnerMessage(partnerInput)}
-                disabled={!partnerInput.trim()}
-                aria-label="Send partner message"
-                className="p-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white transition disabled:opacity-40"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </div>
+          {/* Partner Mic + Text Fallback */}
+          <div className="flex items-center gap-2">
+            <motion.button
+              whileTap={{ scale: 0.92 }}
+              onClick={handleTogglePartnerListen}
+              title={isPartnerListening ? 'Stop partner mic' : 'Listen to partner'}
+              aria-label={isPartnerListening ? 'Stop partner mic' : 'Listen to partner'}
+              className={`p-2.5 rounded-full text-white transition shrink-0 ${
+                isPartnerListening
+                  ? 'bg-rose-600 animate-pulse'
+                  : 'bg-indigo-600 hover:bg-indigo-700'
+              }`}
+            >
+              {isPartnerListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </motion.button>
+            <input
+              type="text"
+              value={partnerInput}
+              onChange={e => setPartnerInput(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && handleSendPartnerMessage(partnerInput)}
+              placeholder={isPartnerListening ? 'Listening to partner...' : 'Partner speaks or types...'}
+              className="hc-input flex-1 px-4 py-2.5 rounded-full border border-stone-200 dark:border-white/10 bg-[#FAF8F4] dark:bg-white/[0.05] text-sm font-medium outline-none focus:border-indigo-500"
+            />
+            <motion.button
+              whileTap={{ scale: 0.92 }}
+              onClick={() => handleSendPartnerMessage(partnerInput)}
+              disabled={!partnerInput.trim()}
+              aria-label="Send partner message"
+              className="p-2.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white transition disabled:opacity-35"
+            >
+              <Send className="w-4 h-4" />
+            </motion.button>
           </div>
         </div>
       </div>

@@ -3,25 +3,46 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   body {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: #FAF8F4;
+    color: #171512;
+  }
+
+  .dark body {
+    background-color: #0A0B0A;
+    color: #F4F2ED;
   }
 }
 
-/* Smooth lightweight fade-in for modals and phrase chips */
-@keyframes yenkasaFadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(4px) scale(0.99);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+/* Signature minimal Kente hairline (subtle woven Ghana craft accent) */
+.kente-hairline {
+  background: linear-gradient(
+    90deg,
+    #065F46 0%,
+    #065F46 33%,
+    #D99B06 33%,
+    #D99B06 66%,
+    #C81E1E 66%,
+    #C81E1E 100%
+  );
 }
 
-.animate-fade-in {
-  animation: yenkasaFadeIn 0.18s ease-out both;
+/* Soft radial atmosphere behind main studio canvas */
+.studio-ambient {
+  background-image:
+    radial-gradient(ellipse 70% 45% at 50% -10%, rgba(217, 155, 6, 0.08), transparent 65%),
+    radial-gradient(ellipse 50% 40% at 90% 10%, rgba(6, 95, 70, 0.06), transparent 60%);
+}
+
+.dark .studio-ambient {
+  background-image:
+    radial-gradient(ellipse 70% 45% at 50% -10%, rgba(217, 155, 6, 0.09), transparent 65%),
+    radial-gradient(ellipse 50% 40% at 90% 10%, rgba(16, 185, 129, 0.08), transparent 60%);
 }
 
 /* Hide scrollbars cleanly for horizontal pill bars */
@@ -33,35 +54,33 @@
   scrollbar-width: none;
 }
 
-/* Accessibility Focus Rings for Switch Access & Keyboard Navigation */
+/* Accessibility Focus Ring for Switch Access */
 .switch-highlight {
-  outline: 4px solid #f59e0b !important;
+  outline: 3px solid #D99B06 !important;
   outline-offset: 4px !important;
-  transform: scale(1.04) !important;
-  box-shadow: 0 0 20px rgba(245, 158, 11, 0.6) !important;
-  transition: all 0.15s ease-in-out;
+  box-shadow: 0 0 0 6px rgba(217, 155, 6, 0.22), 0 18px 36px -12px rgba(217, 155, 6, 0.35) !important;
 }
 
 /* Comprehensive High Contrast Yellow on Black Theme (WCAG AAA) */
 .theme-high-contrast {
   --bg-main: #000000;
-  --text-main: #fde047;
-  --card-bg: #0a0a0a;
-  --border-color: #facc15;
+  --text-main: #FDE047;
+  --card-bg: #080808;
+  --border-color: #FACC15;
 }
 
 .theme-high-contrast body {
-  background-color: var(--bg-main);
-  color: var(--text-main);
-}
-
-.theme-high-contrast .hc-modal {
   background-color: var(--bg-main) !important;
   color: var(--text-main) !important;
-  border-color: var(--border-color) !important;
-  border-width: 2px !important;
+  background-image: none !important;
 }
 
+.theme-high-contrast .studio-ambient {
+  background-image: none !important;
+}
+
+.theme-high-contrast .hc-panel,
+.theme-high-contrast .hc-modal,
 .theme-high-contrast .hc-surface {
   background-color: var(--card-bg) !important;
   color: var(--text-main) !important;
@@ -70,27 +89,19 @@
 
 .theme-high-contrast .hc-input {
   background-color: #000000 !important;
-  color: #fef08a !important;
+  color: #FEF08A !important;
   border-color: var(--border-color) !important;
 }
 
-.theme-high-contrast .hc-modal h2,
-.theme-high-contrast .hc-modal h3,
-.theme-high-contrast .hc-modal h4,
-.theme-high-contrast .hc-modal label,
-.theme-high-contrast .hc-modal p,
-.theme-high-contrast .hc-modal span,
-.theme-high-contrast .hc-modal div {
-  border-color: var(--border-color);
+.theme-high-contrast .hc-muted {
+  color: #FEF08A !important;
+  opacity: 0.88;
 }
 
-.theme-high-contrast .hc-modal .text-slate-900,
-.theme-high-contrast .hc-modal .text-slate-800,
-.theme-high-contrast .hc-modal .text-slate-700,
-.theme-high-contrast .hc-modal .text-slate-600,
-.theme-high-contrast .hc-modal .text-slate-500,
-.theme-high-contrast .hc-modal .text-slate-400 {
-  color: #fde047 !important;
+.theme-high-contrast .hc-solid {
+  background-color: #FACC15 !important;
+  color: #000000 !important;
+  border-color: #FEF08A !important;
 }
 
 .theme-high-contrast ::-webkit-scrollbar-track {
@@ -98,24 +109,24 @@
 }
 
 .theme-high-contrast ::-webkit-scrollbar-thumb {
-  background: #facc15;
+  background: #FACC15;
 }
 
-/* Custom Scrollbars */
+/* Subtle Custom Scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 4px;
+  background: rgba(120, 113, 108, 0.28);
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: rgba(120, 113, 108, 0.45);
 }

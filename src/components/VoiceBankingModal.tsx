@@ -1,29 +1,27 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
-  X,
   Mic,
   Square,
   Plus,
   Trash2,
-  BookmarkCheck,
   Download,
   Upload,
-  Sparkles,
   Volume2,
   AlertCircle,
-  CheckCircle2
+  CheckCircle2,
+  X
 } from 'lucide-react';
 import { StandardIcon } from './StandardIcon';
-import { AACCategory, GhanaianLanguage, CustomVoiceBankCard } from '../types';
+import { AACCategory, AccessibilitySettings, GhanaianLanguage, CustomVoiceBankCard } from '../types';
 import { AAC_CATEGORIES } from '../data/languages';
 import { voiceBankingService } from '../services/voiceBanking';
 import { audioEngine } from '../services/audioEngine';
 
-interface VoiceBankingModalProps {
-  isOpen: boolean;
-  onClose: () => void;
+interface VoiceBankingViewProps {
   currentLanguage: GhanaianLanguage;
   onCardAdded: () => void;
+  theme: AccessibilitySettings['theme'];
 }
 
 const ICON_OPTIONS = [
@@ -42,24 +40,28 @@ const ICON_OPTIONS = [
 
 const ASSIGNABLE_CATEGORIES = AAC_CATEGORIES.filter(c => c.id !== 'all');
 
-export const VoiceBankingModal: React.FC<VoiceBankingModalProps> = ({
-  isOpen,
-  onClose,
+export const VoiceBankingModal: React.FC<VoiceBankingViewProps> = ({
   currentLanguage,
-  onCardAdded
+  onCardAdded,
+  theme
 }) => {
   const [cards, setCards] = useState<CustomVoiceBankCard[]>(() => voiceBankingService.getCards());
+  const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [englishText, setEnglishText] = useState('');
   const [ghanaianText, setGhanaianText] = useState('');
   const [selectedIcon, setSelectedIcon] = useState('star');
   const [selectedCategory, setSelectedCategory] = useState<AACCategory>('needs');
   const [isRecording, setIsRecording] = useState(false);
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const importFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isYellow = theme === 'high-contrast-yellow';
 
   const stopRecorderCleanup = useCallback(() => {
     if (mediaRecorderRef.current) {
@@ -72,17 +74,12 @@ export const VoiceBankingModal: React.FC<VoiceBankingModalProps> = ({
     setIsRecording(false);
   }, []);
 
-  // Stop microphone recording cleanly if modal closes or unmounts
   useEffect(() => {
-    if (!isOpen) {
-      stopRecorderCleanup();
-    }
     return () => {
       stopRecorderCleanup();
     };
-  }, [isOpen, stopRecorderCleanup]);
+  }, [stopRecorderCleanup]);
 
-  // Start voice banking recording
   const handleStartRecording = async () => {
     setFeedback(null);
     try {
@@ -92,9 +89,7 @@ export const VoiceBankingModal: React.FC<VoiceBankingModalProps> = ({
       mediaRecorderRef.current = mediaRecorder;
 
       mediaRecorder.ondataavailable = event => {
-        if (event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
+        if (event.data.size > 0) audioChunksRef.current.push(event.data);
       };
 
       mediaRecorder.onstop = () => {
@@ -103,9 +98,7 @@ export const VoiceBankingModal: React.FC<VoiceBankingModalProps> = ({
         const audioBlob = new Blob(audioChunksRef.current, { type: mimeType });
         const reader = new FileReader();
         reader.readAsDataURL(audioBlob);
-        reader.onloadend = () => {
-          setRecordedAudioUrl(reader.result as string);
-        };
+        reader.onloadend = () => setRecordedAudioUrl(reader.result as string);
       };
 
       mediaRecorder.start();
@@ -114,32 +107,28 @@ export const VoiceBankingModal: React.FC<VoiceBankingModalProps> = ({
       console.error('Recording error:', err);
       setFeedback({
         type: 'error',
-        text: 'Could not access microphone for voice banking. Please check browser permissions.'
+        text: 'Could not access microphone. Please check browser permissions.'
       });
     }
-  };
-
-  const handleStopRecording = () => {
-    stopRecorderCleanup();
   };
 
   const handleAddCard = () => {
     if (!ghanaianText.trim() || !englishText.trim()) {
       setFeedback({
         type: 'error',
-        text: 'Please enter both the Ghanaian phrase and its English meaning.'
+        text: 'Please enter both a Ghanaian phrase and its English meaning.'
       });
       return;
     }
 
-    const trimmedGhanaian = ghanaianText.trim();
+    const phrase = ghanaianText.trim();
     const translations: Record<GhanaianLanguage, string> = {
-      'twi-asante': trimmedGhanaian,
-      'twi-akuapem': trimmedGhanaian,
-      'fante': trimmedGhanaian,
-      'ga': trimmedGhanaian,
-      'ewe': trimmedGhanaian,
-      'dagbani': trimmedGhanaian
+      'twi-asante': phrase,
+      'twi-akuapem': phrase,
+      'fante': phrase,
+      'ga': phrase,
+      'ewe': phrase,
+      'dagbani': phrase
     };
 
     const result = voiceBankingService.addCard(
@@ -154,6 +143,7 @@ export const VoiceBankingModal: React.FC<VoiceBankingModalProps> = ({
     setEnglishText('');
     setGhanaianText('');
     setRecordedAudioUrl(null);
+    setIsComposerOpen(false);
     onCardAdded();
 
     if (result.storageWarning) {
@@ -162,8 +152,8 @@ export const VoiceBankingModal: React.FC<VoiceBankingModalProps> = ({
       setFeedback({
         type: 'success',
         text: recordedAudioUrl
-          ? 'Saved to AAC board! Tapping this card will play your recorded voice clip.'
-          : 'Custom phrase saved to your AAC board.'
+          ? 'Saved with your recorded voice — tap it on the Board anytime.'
+          : 'Custom phrase added to your Board.'
       });
     }
   };
@@ -183,13 +173,12 @@ export const VoiceBankingModal: React.FC<VoiceBankingModalProps> = ({
     a.download = `yenkasa-voicebank-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setFeedback({ type: 'success', text: 'Voice Bank JSON backup downloaded.' });
+    setFeedback({ type: 'success', text: 'Backup downloaded.' });
   };
 
   const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
     const reader = new FileReader();
     reader.onload = () => {
       const content = typeof reader.result === 'string' ? reader.result : '';
@@ -199,111 +188,130 @@ export const VoiceBankingModal: React.FC<VoiceBankingModalProps> = ({
         onCardAdded();
         setFeedback({
           type: result.error ? 'error' : 'success',
-          text: result.error || `Imported ${result.count} custom cards successfully.`
+          text: result.error || `Imported ${result.count} personal phrases.`
         });
       } else {
-        setFeedback({
-          type: 'error',
-          text: result.error || 'Failed to import backup file.'
-        });
+        setFeedback({ type: 'error', text: result.error || 'Import failed.' });
       }
     };
-    reader.onerror = () => {
-      setFeedback({ type: 'error', text: 'Could not read the selected file.' });
-    };
     reader.readAsText(file);
-    // Reset file input so selecting the same file again still triggers onChange
     e.target.value = '';
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-fade-in">
-      <div className="hc-modal relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="hc-surface flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-purple-600 flex items-center justify-center text-white">
-              <BookmarkCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-                <span>Ghanaian Voice Banking &amp; Custom AAC</span>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300">
-                  Preservation
-                </span>
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Bank personal phrases or family voices — recorded clips play directly from your AAC board
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={onClose}
-            aria-label="Close Voice Banking"
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-800 transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
+    <div className="max-w-4xl mx-auto space-y-6 py-2">
+      {/* Header Row */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 px-1">
+        <div>
+          <span className="text-[11px] font-bold uppercase tracking-[0.2em] text-purple-600 dark:text-purple-400 hc-muted">
+            Personal Voice Archive
+          </span>
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">
+            Voice Bank
+          </h1>
         </div>
 
-        {/* Content */}
-        <div className="p-5 overflow-y-auto space-y-5">
-          {/* Inline Feedback Banner */}
-          {feedback && (
+        <div className="flex items-center flex-wrap gap-2">
+          <input
+            ref={importFileInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={handleImportFileChange}
+            className="hidden"
+          />
+          <button
+            onClick={() => importFileInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold border border-stone-200 dark:border-white/10 hover:bg-stone-100 dark:hover:bg-white/10 transition"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Import</span>
+          </button>
+          <button
+            onClick={handleExportBackup}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold border border-stone-200 dark:border-white/10 hover:bg-stone-100 dark:hover:bg-white/10 transition"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export</span>
+          </button>
+          <motion.button
+            whileTap={{ scale: 0.96 }}
+            onClick={() => setIsComposerOpen(prev => !prev)}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold shadow-sm transition ${
+              isYellow
+                ? 'bg-yellow-400 text-black'
+                : 'bg-[#171512] dark:bg-[#FAF8F4] text-[#FAF8F4] dark:text-[#141210]'
+            }`}
+          >
+            {isComposerOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+            <span>{isComposerOpen ? 'Close' : 'New Phrase'}</span>
+          </motion.button>
+        </div>
+      </div>
+
+      {/* Inline Feedback */}
+      <AnimatePresence>
+        {feedback && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className={`flex items-center gap-2 px-4 py-3 rounded-2xl text-xs font-semibold border ${
+              feedback.type === 'error'
+                ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200 border-rose-200 dark:border-rose-800'
+                : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800'
+            }`}
+          >
+            {feedback.type === 'error' ? (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            )}
+            <span>{feedback.text}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Collapsible New Phrase Composer (Progressive Disclosure!) */}
+      <AnimatePresence initial={false}>
+        {isComposerOpen && (
+          <motion.div
+            initial={{ opacity: 0, height: 0, y: -8 }}
+            animate={{ opacity: 1, height: 'auto', y: 0 }}
+            exit={{ opacity: 0, height: 0, y: -8 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+            className="overflow-hidden"
+          >
             <div
-              className={`flex items-start gap-2 p-3 rounded-xl text-xs font-semibold border ${
-                feedback.type === 'error'
-                  ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-800'
-                  : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800'
+              className={`hc-panel rounded-[2rem] border p-6 shadow-tactile space-y-5 ${
+                isYellow
+                  ? 'bg-black border-2 border-yellow-400'
+                  : 'bg-white dark:bg-[#141513] border-stone-200/80 dark:border-white/[0.08]'
               }`}
             >
-              {feedback.type === 'error' ? (
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-              )}
-              <span>{feedback.text}</span>
-            </div>
-          )}
-
-          {/* Add New Phrase Form */}
-          <div className="hc-surface p-4 rounded-2xl bg-purple-50/60 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800/60 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-purple-900 dark:text-purple-200 flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-purple-600" />
-              <span>Record &amp; Add Custom Ghanaian AAC Phrase</span>
-            </h3>
-
-            {/* Icon & Category Picker */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-slate-500 shrink-0">Icon:</span>
-                <div className="flex items-center gap-1 overflow-x-auto pb-1 no-scrollbar">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                   {ICON_OPTIONS.map(icon => (
                     <button
                       key={icon}
                       onClick={() => setSelectedIcon(icon)}
                       aria-label={`Select ${icon} icon`}
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center border transition shrink-0 ${
+                      className={`w-9 h-9 rounded-2xl flex items-center justify-center border transition shrink-0 ${
                         selectedIcon === icon
-                          ? 'border-purple-600 bg-white dark:bg-slate-800 scale-110 shadow-sm text-purple-600'
-                          : 'border-transparent text-slate-500 hover:bg-purple-100 dark:hover:bg-purple-900/40'
+                          ? isYellow
+                            ? 'bg-yellow-400 text-black border-yellow-200'
+                            : 'bg-[#171512] dark:bg-stone-100 text-white dark:text-stone-950 border-transparent'
+                          : 'border-stone-200/70 dark:border-white/10 text-stone-500 hover:text-stone-900 dark:hover:text-white'
                       }`}
                     >
                       <StandardIcon name={icon} className="w-4 h-4" />
                     </button>
                   ))}
                 </div>
-              </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                <label className="text-xs font-semibold text-slate-500">Category:</label>
                 <select
                   value={selectedCategory}
                   onChange={e => setSelectedCategory(e.target.value as AACCategory)}
-                  className="hc-input text-xs font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1.5"
+                  className="hc-input text-xs font-bold bg-[#FAF8F4] dark:bg-white/[0.06] border border-stone-200 dark:border-white/10 rounded-full px-3.5 py-2 outline-none"
                 >
                   {ASSIGNABLE_CATEGORIES.map(cat => (
                     <option key={cat.id} value={cat.id}>
@@ -312,156 +320,133 @@ export const VoiceBankingModal: React.FC<VoiceBankingModalProps> = ({
                   ))}
                 </select>
               </div>
-            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-[11px] font-bold text-slate-500 block mb-1">
-                  Ghanaian Phrase (e.g. Twi/Ga/Ewe/Dagbani):
-                </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <input
                   type="text"
                   value={ghanaianText}
                   onChange={e => setGhanaianText(e.target.value)}
-                  placeholder="e.g. Me din de Kwame"
-                  className="hc-input w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-semibold outline-none focus:ring-2 focus:ring-purple-500"
+                  placeholder="Ghanaian phrase (e.g. Me din de Kwame)"
+                  className="hc-input px-4 py-3 rounded-2xl border border-stone-200 dark:border-white/10 bg-[#FAF8F4] dark:bg-white/[0.05] text-sm font-semibold outline-none focus:border-emerald-600"
                 />
-              </div>
-
-              <div>
-                <label className="text-[11px] font-bold text-slate-500 block mb-1">
-                  English Meaning / Translation:
-                </label>
                 <input
                   type="text"
                   value={englishText}
                   onChange={e => setEnglishText(e.target.value)}
-                  placeholder="e.g. My name is Kwame"
-                  className="hc-input w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-semibold outline-none focus:ring-2 focus:ring-purple-500"
+                  placeholder="English meaning (e.g. My name is Kwame)"
+                  className="hc-input px-4 py-3 rounded-2xl border border-stone-200 dark:border-white/10 bg-[#FAF8F4] dark:bg-white/[0.05] text-sm font-semibold outline-none focus:border-emerald-600"
                 />
               </div>
-            </div>
 
-            {/* Optional Voice Banking Audio Recording */}
-            <div className="flex items-center justify-between flex-wrap gap-3 pt-1">
-              <div className="flex items-center flex-wrap gap-2">
-                {!isRecording ? (
-                  <button
-                    onClick={() => void handleStartRecording()}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold shadow-sm transition"
-                  >
-                    <Mic className="w-3.5 h-3.5" />
-                    <span>{recordedAudioUrl ? 'Re-record Voice Clip' : 'Record Authentic Voice Clip'}</span>
-                  </button>
-                ) : (
-                  <button
-                    onClick={handleStopRecording}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold animate-pulse shadow-sm transition"
-                  >
-                    <Square className="w-3.5 h-3.5 fill-white" />
-                    <span>Stop Recording</span>
-                  </button>
-                )}
-
-                {recordedAudioUrl && (
-                  <audio src={recordedAudioUrl} controls className="h-8 w-44" />
-                )}
-              </div>
-
-              <button
-                onClick={handleAddCard}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white text-xs font-extrabold shadow transition active:scale-95"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Save to Board</span>
-              </button>
-            </div>
-          </div>
-
-          {/* List of Custom Voice Bank Cards */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Your Saved Custom Cards ({cards.length}):
-              </span>
-
-              <div className="flex items-center gap-3">
-                <input
-                  ref={importFileInputRef}
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={handleImportFileChange}
-                  className="hidden"
-                />
-                <button
-                  onClick={() => importFileInputRef.current?.click()}
-                  className="flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Import JSON</span>
-                </button>
-                <button
-                  onClick={handleExportBackup}
-                  className="flex items-center gap-1 text-xs font-semibold text-purple-600 hover:text-purple-700 dark:text-purple-400"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Export JSON</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {cards.map(c => (
-                <div
-                  key={c.id}
-                  className="hc-surface flex items-center justify-between p-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <StandardIcon
-                      name={c.icon}
-                      className="w-6 h-6 text-purple-600 dark:text-purple-300 shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                        {c.translations[currentLanguage] || c.translations['twi-asante']}
-                      </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {c.english}
-                      </div>
-                      {c.recordedAudioDataUrl && (
-                        <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                          <Mic className="w-2.5 h-2.5" />
-                          <span>Voice clip active on board</span>
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1 shrink-0">
-                    {c.recordedAudioDataUrl && (
-                      <button
-                        onClick={() => void audioEngine.playAudioUrl(c.recordedAudioDataUrl!)}
-                        className="p-1.5 rounded-lg text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-950 transition"
-                        title="Play recorded clip"
-                        aria-label={`Play recorded clip for ${c.english}`}
-                      >
-                        <Volume2 className="w-4 h-4" />
-                      </button>
-                    )}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                <div className="flex items-center flex-wrap gap-2.5">
+                  {!isRecording ? (
                     <button
-                      onClick={() => handleDeleteCard(c.id)}
-                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950 transition"
-                      title="Delete card"
-                      aria-label={`Delete ${c.english}`}
+                      onClick={() => void handleStartRecording()}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-purple-600/15 hover:bg-purple-600/20 text-purple-700 dark:text-purple-300 text-xs font-bold transition"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Mic className="w-3.5 h-3.5" />
+                      <span>{recordedAudioUrl ? 'Re-record Voice' : 'Record Own Voice'}</span>
                     </button>
-                  </div>
+                  ) : (
+                    <button
+                      onClick={stopRecorderCleanup}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-rose-600 text-white text-xs font-bold animate-pulse"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-current" />
+                      <span>Stop Recording</span>
+                    </button>
+                  )}
+
+                  {recordedAudioUrl && (
+                    <audio src={recordedAudioUrl} controls className="h-8 w-44" />
+                  )}
                 </div>
-              ))}
+
+                <motion.button
+                  whileTap={{ scale: 0.96 }}
+                  onClick={handleAddCard}
+                  className={`inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full text-sm font-bold shadow-sm transition ${
+                    isYellow
+                      ? 'bg-yellow-400 text-black'
+                      : 'bg-[#065F46] hover:bg-[#054d39] dark:bg-emerald-400 text-white dark:text-stone-950'
+                  }`}
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Save to Board</span>
+                </motion.button>
+              </div>
             </div>
-          </div>
-        </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Airy Banked Phrases Gallery */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <AnimatePresence mode="popLayout">
+          {cards.map((card, idx) => (
+            <motion.div
+              key={card.id}
+              layout
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 30, delay: idx * 0.03 }}
+              className={`hc-panel rounded-3xl border p-5 shadow-tactile flex items-center justify-between gap-4 ${
+                isYellow
+                  ? 'bg-black border-2 border-yellow-400'
+                  : 'bg-white dark:bg-[#141513] border-stone-200/80 dark:border-white/[0.08]'
+              }`}
+            >
+              <div className="flex items-center gap-4 min-w-0">
+                <div
+                  className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                    isYellow
+                      ? 'bg-yellow-400 text-black'
+                      : 'bg-purple-500/15 text-purple-700 dark:text-purple-300'
+                  }`}
+                >
+                  <StandardIcon name={card.icon} className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="font-display font-bold text-base sm:text-lg leading-snug truncate">
+                    {card.translations[currentLanguage] || card.translations['twi-asante']}
+                  </div>
+                  <div className="text-xs text-stone-500 dark:text-stone-400 hc-muted truncate mt-0.5">
+                    {card.english}
+                  </div>
+                  {card.recordedAudioDataUrl && (
+                    <span className="inline-flex items-center gap-1 mt-1.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                      <Mic className="w-3 h-3" />
+                      <span>Recorded voice active on Board</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                {card.recordedAudioDataUrl && (
+                  <button
+                    onClick={() => void audioEngine.playAudioUrl(card.recordedAudioDataUrl!)}
+                    className="p-2 rounded-full text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 transition"
+                    title="Play voice clip"
+                    aria-label={`Play clip for ${card.english}`}
+                  >
+                    <Volume2 className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  onClick={() => handleDeleteCard(card.id)}
+                  className="p-2 rounded-full text-stone-400 hover:text-rose-600 hover:bg-rose-500/10 transition"
+                  title="Delete phrase"
+                  aria-label={`Delete ${card.english}`}
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            </motion.div>
+          ))}
+        </AnimatePresence>
       </div>
     </div>
   );

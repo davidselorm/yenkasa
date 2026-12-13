@@ -1,39 +1,43 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
-  X,
   Mic,
   Square,
   Volume2,
-  Activity,
   CheckCircle2,
   AlertCircle,
-  RotateCcw
+  RotateCcw,
+  Sparkles,
+  ChevronDown
 } from 'lucide-react';
-import { GhanaianLanguage, TTSConfig } from '../types';
+import { AccessibilitySettings, GhanaianLanguage, TTSConfig } from '../types';
 import { INITIAL_AAC_VOCABULARY } from '../data/aacVocabulary';
+import { SUPPORTED_LANGUAGES } from '../data/languages';
 import { speechRepairASR, RepairResult, AcousticFrame } from '../services/speechRepairASR';
 import { audioEngine } from '../services/audioEngine';
 
-interface SpeechClarifierModalProps {
-  isOpen: boolean;
-  onClose: () => void;
+interface SpeechClarifierViewProps {
   currentLanguage: GhanaianLanguage;
   ttsConfig: TTSConfig;
+  theme: AccessibilitySettings['theme'];
 }
 
 const CALIBRATION_TARGET_IDS = ['greet-yes', 'greet-no', 'greet-thank-you', 'food-water'] as const;
 
-export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
-  isOpen,
-  onClose,
+export const SpeechClarifierModal: React.FC<SpeechClarifierViewProps> = ({
   currentLanguage,
-  ttsConfig
+  ttsConfig,
+  theme
 }) => {
   const [isRecording, setIsRecording] = useState(false);
   const [repairResult, setRepairResult] = useState<RepairResult | null>(null);
   const [calibrationStep, setCalibrationStep] = useState<number>(0);
   const [isCalibrating, setIsCalibrating] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<{ type: 'info' | 'error' | 'success'; text: string } | null>(null);
+  const [isCalibrationTrayOpen, setIsCalibrationTrayOpen] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<{
+    type: 'info' | 'error' | 'success';
+    text: string;
+  } | null>(null);
   const [calibratedCount, setCalibratedCount] = useState<number>(
     () => speechRepairASR.getProfile().calibratedSamples.length
   );
@@ -43,22 +47,21 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
     zeroCrossingRate: 0
   });
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const animationFrameRef = useRef<number | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const recordingStartTimeRef = useRef<number>(0);
   const capturedFramesRef = useRef<AcousticFrame[]>([]);
 
-  // Dynamically localized calibration target phrases
+  const isYellow = theme === 'high-contrast-yellow';
+  const langName =
+    SUPPORTED_LANGUAGES.find(l => l.id === currentLanguage)?.name || 'Asante Twi';
+
   const calibrationTargets = useMemo(() => {
     return CALIBRATION_TARGET_IDS.map(id => {
       const tile = INITIAL_AAC_VOCABULARY.find(t => t.id === id);
       const local = tile?.translations[currentLanguage] || tile?.translations['twi-asante'] || id;
       const english = tile?.english || id;
-      return {
-        id,
-        label: `${local} (${english})`
-      };
+      return { id, label: `${local} (${english})` };
     });
   }, [currentLanguage]);
 
@@ -72,23 +75,14 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
     setIsRecording(false);
   }, []);
 
-  // Stop microphone & animation loop immediately whenever modal closes or unmounts
   useEffect(() => {
-    if (!isOpen) {
-      stopRecordingResources();
-    }
     return () => {
       stopRecordingResources();
     };
-  }, [isOpen, stopRecordingResources]);
+  }, [stopRecordingResources]);
 
-  // Visualizer & frame accumulation loop
-  const updateVisualizer = useCallback(() => {
-    if (!analyserRef.current || !canvasRef.current) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
+  const sampleLoop = useCallback(() => {
+    if (!analyserRef.current) return;
     const bufferLength = analyserRef.current.frequencyBinCount;
     const dataArray = new Uint8Array(bufferLength);
     const timeArray = new Float32Array(bufferLength);
@@ -110,22 +104,7 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
       zeroCrossingRate: frame.zeroCrossingRate
     });
 
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    const barWidth = (canvas.width / bufferLength) * 3.5;
-    let x = 0;
-
-    for (let i = 0; i < bufferLength; i += 2) {
-      const barHeight = (dataArray[i] / 255) * canvas.height;
-      const hue = (i / bufferLength) * 120 + 340;
-      ctx.fillStyle = `hsl(${hue}, 85%, 55%)`;
-      ctx.fillRect(x, canvas.height - barHeight, barWidth, barHeight);
-
-      x += barWidth + 1;
-      if (x > canvas.width) break;
-    }
-
-    animationFrameRef.current = requestAnimationFrame(updateVisualizer);
+    animationFrameRef.current = requestAnimationFrame(sampleLoop);
   }, []);
 
   const handleStartCapture = async () => {
@@ -137,12 +116,12 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
       recordingStartTimeRef.current = Date.now();
       setIsRecording(true);
       setRepairResult(null);
-      animationFrameRef.current = requestAnimationFrame(updateVisualizer);
+      animationFrameRef.current = requestAnimationFrame(sampleLoop);
     } catch (err) {
       console.error('Microphone access denied or error:', err);
       setStatusMessage({
         type: 'error',
-        text: 'Microphone access was denied or unavailable. Please allow microphone permission in your browser.'
+        text: 'Microphone access was denied or unavailable. Please allow microphone permission.'
       });
     }
   };
@@ -151,51 +130,50 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
     if (!isRecording) return;
     const durationMs = Math.max(100, Date.now() - recordingStartTimeRef.current);
 
-    // Ensure at least one final frame is captured if stop happened immediately
     if (capturedFramesRef.current.length === 0 && analyserRef.current) {
       const bufferLength = analyserRef.current.frequencyBinCount;
       const dataArray = new Uint8Array(bufferLength);
       const timeArray = new Float32Array(bufferLength);
       analyserRef.current.getByteFrequencyData(dataArray);
       analyserRef.current.getFloatTimeDomainData(timeArray);
-      const fallbackFrame = speechRepairASR.extractAcousticFeatures(timeArray, dataArray, durationMs);
-      capturedFramesRef.current.push(fallbackFrame);
+      capturedFramesRef.current.push(
+        speechRepairASR.extractAcousticFeatures(timeArray, dataArray, durationMs)
+      );
     }
 
-    const aggregatedFeatures = speechRepairASR.aggregateFeatures(capturedFramesRef.current, durationMs);
+    const aggregated = speechRepairASR.aggregateFeatures(capturedFramesRef.current, durationMs);
     stopRecordingResources();
 
-    if (aggregatedFeatures.energy < 0.015) {
+    if (aggregated.energy < 0.015) {
       setStatusMessage({
         type: 'info',
-        text: 'Very quiet audio detected. Speak closer to the microphone and try again.'
+        text: 'Audio was very quiet. Try speaking a bit closer to the microphone.'
       });
       return;
     }
 
     if (isCalibrating) {
       const currentTarget = calibrationTargets[calibrationStep];
-      speechRepairASR.addCalibrationSample(currentTarget.id, currentTarget.label, aggregatedFeatures);
+      speechRepairASR.addCalibrationSample(currentTarget.id, currentTarget.label, aggregated);
       setCalibratedCount(speechRepairASR.getProfile().calibratedSamples.length);
 
       if (calibrationStep < calibrationTargets.length - 1) {
         setCalibrationStep(prev => prev + 1);
         setStatusMessage({
           type: 'success',
-          text: `Saved sample for "${currentTarget.label}". Proceed to step ${calibrationStep + 2}.`
+          text: `Saved "${currentTarget.label}". Next: step ${calibrationStep + 2} of 4.`
         });
       } else {
         setIsCalibrating(false);
         setCalibrationStep(0);
         setStatusMessage({
           type: 'success',
-          text: 'Calibration complete! Your personal vocal profile has been saved.'
+          text: 'Calibration complete — your personal vocal profile is active.'
         });
       }
     } else {
-      const result = speechRepairASR.repairSpeech(aggregatedFeatures, currentLanguage);
+      const result = speechRepairASR.repairSpeech(aggregated, currentLanguage);
       setRepairResult(result);
-
       void audioEngine.speak(
         result.matchedText,
         currentLanguage,
@@ -211,240 +189,283 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
     setCalibratedCount(0);
     setIsCalibrating(false);
     setCalibrationStep(0);
-    setStatusMessage({
-      type: 'info',
-      text: 'Personal calibration profile cleared.'
-    });
+    setStatusMessage({ type: 'info', text: 'Personal calibration profile cleared.' });
   };
 
-  if (!isOpen) return null;
+  const orbScale = isRecording ? 1 + Math.min(0.45, liveAcoustics.energy * 0.6) : 1;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-fade-in">
-      <div className="hc-modal relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="hc-surface flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-rose-500 to-amber-500 flex items-center justify-center text-white">
-              <Mic className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-                <span>Kasa-Clarifier (Speech Repair ASR)</span>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300">
-                  Assistive AI
-                </span>
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Transforms slurred or dysarthric vocalizations into clear, fluent Ghanaian speech
-              </p>
-            </div>
-          </div>
+    <div className="max-w-2xl mx-auto space-y-8 py-2">
+      {/* Minimal Editorial Header */}
+      <div className="text-center space-y-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.2em] text-amber-700 dark:text-amber-400 hc-muted">
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>Kasa-Clarifier · {langName}</span>
+        </span>
+        <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight">
+          Speak naturally. We&rsquo;ll clarify it.
+        </h1>
+        <p className="text-sm text-stone-500 dark:text-stone-400 hc-muted max-w-md mx-auto">
+          Tap the orb to capture slurred or quiet vocal attempts and turn them into clear Ghanaian speech.
+        </p>
+      </div>
 
-          <button
-            onClick={onClose}
-            aria-label="Close Speech Repair"
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-800 transition"
+      {/* Status Notice */}
+      <AnimatePresence>
+        {statusMessage && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className={`flex items-center justify-center gap-2 px-4 py-3 rounded-2xl text-xs font-semibold border ${
+              statusMessage.type === 'error'
+                ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200 border-rose-200 dark:border-rose-800'
+                : statusMessage.type === 'success'
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800'
+                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800'
+            }`}
           >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Body content */}
-        <div className="p-5 overflow-y-auto space-y-5">
-          {/* Status Banner */}
-          {statusMessage && (
-            <div
-              className={`flex items-start gap-2 p-3 rounded-xl text-xs font-semibold border ${
-                statusMessage.type === 'error'
-                  ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-800'
-                  : statusMessage.type === 'success'
-                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800'
-                  : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-800'
-              }`}
-            >
-              {statusMessage.type === 'error' ? (
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-              )}
-              <span>{statusMessage.text}</span>
-            </div>
-          )}
-
-          {/* Audio Visualizer Canvas */}
-          <div className="relative w-full h-32 bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 flex items-center justify-center">
-            <canvas
-              ref={canvasRef}
-              width={600}
-              height={128}
-              className="w-full h-full object-cover"
-            />
-            {!isRecording && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/70 text-slate-400 text-xs gap-1.5 pointer-events-none">
-                <Activity className="w-6 h-6 text-amber-500 animate-pulse" />
-                <span>Microphone inactive. Press Start below to capture your vocal attempt.</span>
-              </div>
-            )}
-          </div>
-
-          {/* Real-time Acoustic Feature Metrics */}
-          <div className="grid grid-cols-3 gap-2.5">
-            <div className="hc-surface p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-center">
-              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                RMS Energy
-              </span>
-              <div className="text-base font-extrabold text-amber-600 dark:text-amber-400 mt-0.5">
-                {(liveAcoustics.energy * 100).toFixed(0)}%
-              </div>
-            </div>
-
-            <div className="hc-surface p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-center">
-              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                Spectral Centroid
-              </span>
-              <div className="text-base font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                {liveAcoustics.spectralCentroid} Hz
-              </div>
-            </div>
-
-            <div className="hc-surface p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-center">
-              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                Zero Crossing
-              </span>
-              <div className="text-base font-extrabold text-indigo-600 dark:text-indigo-400 mt-0.5">
-                {liveAcoustics.zeroCrossingRate}
-              </div>
-            </div>
-          </div>
-
-          {/* Primary Action Button */}
-          <div className="flex flex-col items-center gap-2">
-            {!isRecording ? (
-              <button
-                onClick={() => void handleStartCapture()}
-                className="w-full py-4 rounded-2xl bg-gradient-to-r from-rose-600 via-amber-600 to-emerald-600 hover:from-rose-700 hover:to-emerald-700 text-white font-black text-base sm:text-lg shadow-lg flex items-center justify-center gap-2.5 transition active:scale-98"
-              >
-                <Mic className="w-6 h-6" />
-                <span>
-                  {isCalibrating
-                    ? `Record Sample: ${calibrationTargets[calibrationStep].label}`
-                    : 'Start Dysarthric Speech Capture'}
-                </span>
-              </button>
+            {statusMessage.type === 'error' ? (
+              <AlertCircle className="w-4 h-4 shrink-0" />
             ) : (
-              <button
-                onClick={handleStopCapture}
-                className="w-full py-4 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-black text-base sm:text-lg shadow-lg flex items-center justify-center gap-2.5 transition active:scale-98 animate-pulse"
-              >
-                <Square className="w-6 h-6 fill-white" />
-                <span>Stop &amp; Run Speech Repair</span>
-              </button>
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
             )}
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              Speak or make your vocal attempt. Full-utterance vocal energy and formant profile are analyzed.
-            </span>
-          </div>
+            <span>{statusMessage.text}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-          {/* Speech Repair Result Box */}
-          {repairResult && (
-            <div className="hc-surface p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border-2 border-emerald-400 dark:border-emerald-600 space-y-3 animate-fade-in">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-black uppercase text-emerald-800 dark:text-emerald-300">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                  {repairResult.isCalibratedMatch
-                    ? 'Personal Calibration Match'
-                    : 'Acoustic Heuristic Match'}
+      {/* Centerpiece: Living Acoustic Orb */}
+      <div className="flex flex-col items-center justify-center py-6 space-y-6">
+        <div className="relative flex items-center justify-center w-56 h-56">
+          {/* Outer breathing acoustic aura */}
+          <motion.div
+            animate={{
+              scale: isRecording ? orbScale * 1.18 : [1, 1.06, 1],
+              opacity: isRecording ? 0.35 + liveAcoustics.energy * 0.4 : [0.15, 0.28, 0.15]
+            }}
+            transition={
+              isRecording
+                ? { type: 'spring', stiffness: 280, damping: 20 }
+                : { duration: 4, repeat: Infinity, ease: 'easeInOut' }
+            }
+            className={`absolute inset-0 rounded-full blur-2xl pointer-events-none ${
+              isYellow
+                ? 'bg-yellow-400'
+                : isRecording
+                ? 'bg-gradient-to-tr from-rose-500 via-amber-500 to-emerald-500'
+                : 'bg-gradient-to-tr from-emerald-600/50 via-amber-500/40 to-emerald-400/50'
+            }`}
+          />
+
+          {/* Reactive pulse ring */}
+          <motion.div
+            animate={{
+              scale: isRecording ? orbScale * 1.06 : 1,
+              opacity: isRecording ? 0.65 : 0.2
+            }}
+            transition={{ type: 'spring', stiffness: 320, damping: 22 }}
+            className={`absolute w-44 h-44 rounded-full border-2 pointer-events-none ${
+              isYellow
+                ? 'border-yellow-400'
+                : isRecording
+                ? 'border-rose-500/60'
+                : 'border-stone-300 dark:border-white/15'
+            }`}
+          />
+
+          {/* Tactile Core Trigger */}
+          <motion.button
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.94 }}
+            onClick={isRecording ? handleStopCapture : () => void handleStartCapture()}
+            aria-label={isRecording ? 'Stop capture and clarify' : 'Start speech capture'}
+            className={`relative z-10 w-36 h-36 rounded-full flex flex-col items-center justify-center gap-2 shadow-2xl transition-colors ${
+              isYellow
+                ? 'bg-yellow-400 text-black border-4 border-yellow-200'
+                : isRecording
+                ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                : 'bg-[#171512] dark:bg-[#FAF8F4] text-[#FAF8F4] dark:text-[#141210] hover:bg-emerald-900 dark:hover:bg-emerald-300'
+            }`}
+          >
+            {isRecording ? (
+              <>
+                <Square className="w-8 h-8 fill-current" />
+                <span className="text-xs font-extrabold uppercase tracking-wider">Stop</span>
+              </>
+            ) : (
+              <>
+                <Mic className="w-9 h-9" />
+                <span className="text-xs font-extrabold uppercase tracking-wider">
+                  {isCalibrating ? `Step ${calibrationStep + 1}/4` : 'Listen'}
                 </span>
-                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-200 dark:bg-emerald-900 text-emerald-900 dark:text-emerald-100">
-                  {(repairResult.confidence * 100).toFixed(0)}% Match Score
-                </span>
-              </div>
-
-              <div className="flex items-baseline justify-between gap-3">
-                <div>
-                  <div className="text-2xl font-black text-slate-900 dark:text-white">
-                    {repairResult.matchedText}
-                  </div>
-                  <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
-                    Meaning: {repairResult.english}
-                  </div>
-                </div>
-
-                <button
-                  onClick={() =>
-                    void audioEngine.speak(
-                      repairResult.matchedText,
-                      currentLanguage,
-                      ttsConfig,
-                      repairResult.english,
-                      repairResult.phonetic
-                    )
-                  }
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow transition active:scale-95"
-                >
-                  <Volume2 className="w-4 h-4" />
-                  <span>Replay</span>
-                </button>
-              </div>
-
-              {!repairResult.isCalibratedMatch && (
-                <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
-                  Tip: Calibrate your voice below for accurate matching to your personal vocal patterns.
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* Calibration Profile Section */}
-          <div className="hc-surface p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 space-y-3">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                  Personal Dysarthria Calibration
-                </h4>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {calibratedCount} of {calibrationTargets.length} target sound samples saved
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {calibratedCount > 0 && !isCalibrating && (
-                  <button
-                    onClick={handleResetCalibration}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
-                    title="Clear saved calibration samples"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Reset</span>
-                  </button>
-                )}
-                <button
-                  onClick={() => {
-                    setIsCalibrating(!isCalibrating);
-                    setCalibrationStep(0);
-                    setStatusMessage(null);
-                  }}
-                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 transition"
-                >
-                  {isCalibrating ? 'Cancel Calibration' : 'Calibrate Voice'}
-                </button>
-              </div>
-            </div>
-
-            {isCalibrating && (
-              <div className="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-300 dark:border-amber-700 text-xs space-y-1">
-                <span className="font-bold text-amber-800 dark:text-amber-200">
-                  Step {calibrationStep + 1} of {calibrationTargets.length}:
-                </span>
-                <p className="text-amber-700 dark:text-amber-300">
-                  Click the button above and speak your best vocal approximation for:{' '}
-                  <strong>{calibrationTargets[calibrationStep].label}</strong>
-                </p>
-              </div>
+              </>
             )}
-          </div>
+          </motion.button>
         </div>
+
+        {/* Active Prompt or Minimal Live Telemetry */}
+        <div className="min-h-[28px] text-center">
+          {isCalibrating ? (
+            <p className="text-sm font-semibold text-amber-700 dark:text-amber-300">
+              Speak your sound for:{' '}
+              <strong className="font-display text-base">
+                {calibrationTargets[calibrationStep].label}
+              </strong>
+            </p>
+          ) : isRecording ? (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              className="inline-flex items-center gap-4 text-xs font-mono text-stone-500 dark:text-stone-400 hc-muted"
+            >
+              <span>Energy {(liveAcoustics.energy * 100).toFixed(0)}%</span>
+              <span>·</span>
+              <span>{liveAcoustics.spectralCentroid} Hz</span>
+              <span>·</span>
+              <span>ZCR {liveAcoustics.zeroCrossingRate}</span>
+            </motion.div>
+          ) : (
+            <span className="text-xs font-medium text-stone-400 hc-muted">
+              {calibratedCount > 0
+                ? `${calibratedCount} personal vocal samples active`
+                : 'Ready — tap the orb to begin'}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Spring-Revealed Result Card */}
+      <AnimatePresence>
+        {repairResult && (
+          <motion.div
+            initial={{ opacity: 0, y: 18, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+            className={`hc-panel rounded-[2rem] border p-6 shadow-tactile space-y-4 ${
+              isYellow
+                ? 'bg-black border-2 border-yellow-400'
+                : 'bg-white dark:bg-[#141513] border-emerald-500/30'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="w-4 h-4" />
+                {repairResult.isCalibratedMatch
+                  ? 'Personal Calibration Match'
+                  : 'Acoustic Heuristic Match'}
+              </span>
+              <span className="font-mono font-bold text-stone-400 hc-muted">
+                {(repairResult.confidence * 100).toFixed(0)}% match
+              </span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div>
+                <div className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight">
+                  {repairResult.matchedText}
+                </div>
+                <div className="text-sm text-stone-500 dark:text-stone-400 hc-muted mt-1">
+                  {repairResult.english}
+                </div>
+              </div>
+
+              <motion.button
+                whileTap={{ scale: 0.95 }}
+                onClick={() =>
+                  void audioEngine.speak(
+                    repairResult.matchedText,
+                    currentLanguage,
+                    ttsConfig,
+                    repairResult.english,
+                    repairResult.phonetic
+                  )
+                }
+                className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold shadow-sm transition ${
+                  isYellow
+                    ? 'bg-yellow-400 text-black'
+                    : 'bg-[#065F46] hover:bg-[#054d39] dark:bg-emerald-400 text-white dark:text-stone-950'
+                }`}
+              >
+                <Volume2 className="w-4 h-4" />
+                <span>Replay</span>
+              </motion.button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Quiet Collapsible Personal Calibration Tray */}
+      <div
+        className={`hc-panel rounded-3xl border overflow-hidden transition ${
+          isYellow
+            ? 'bg-black border-yellow-400'
+            : 'bg-white/75 dark:bg-[#141513]/80 border-stone-200/80 dark:border-white/[0.08]'
+        }`}
+      >
+        <button
+          onClick={() => setIsCalibrationTrayOpen(prev => !prev)}
+          className="w-full px-5 py-4 flex items-center justify-between text-left"
+        >
+          <div>
+            <div className="text-sm font-bold">Personal Voice Calibration</div>
+            <div className="text-xs text-stone-500 dark:text-stone-400 hc-muted">
+              {calibratedCount} of {calibrationTargets.length} target sounds calibrated
+            </div>
+          </div>
+          <ChevronDown
+            className={`w-4 h-4 opacity-60 transition-transform duration-200 ${
+              isCalibrationTrayOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        <AnimatePresence initial={false}>
+          {isCalibrationTrayOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              className="overflow-hidden border-t border-stone-200/70 dark:border-white/[0.08]"
+            >
+              <div className="p-5 space-y-4">
+                <p className="text-xs text-stone-500 dark:text-stone-400 hc-muted leading-relaxed">
+                  Record 4 short vocal approximations ({calibrationTargets.map(t => t.label).join(', ')}). Yenkasa saves your unique acoustic signature locally so matching adapts to your voice.
+                </p>
+
+                <div className="flex items-center flex-wrap gap-2">
+                  <button
+                    onClick={() => {
+                      setIsCalibrating(!isCalibrating);
+                      setCalibrationStep(0);
+                      setStatusMessage(null);
+                    }}
+                    className={`px-4 py-2 rounded-full text-xs font-bold transition ${
+                      isYellow
+                        ? 'bg-yellow-400 text-black'
+                        : isCalibrating
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-[#171512] dark:bg-stone-100 text-white dark:text-stone-950'
+                    }`}
+                  >
+                    {isCalibrating ? 'Cancel Calibration' : 'Start 4-Step Calibration'}
+                  </button>
+
+                  {calibratedCount > 0 && !isCalibrating && (
+                    <button
+                      onClick={handleResetCalibration}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold text-rose-600 hover:bg-rose-500/10 transition"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Profile</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

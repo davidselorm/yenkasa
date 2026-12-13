@@ -1,4 +1,4 @@
-const CACHE_NAME = 'yenkasa-offline-v2';
+const CACHE_NAME = 'yenkasa-offline-v3';
 const PRECACHE_URLS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
