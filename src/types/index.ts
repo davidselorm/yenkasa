@@ -83,14 +83,36 @@ export interface DysarthriaProfile {
   updatedAt: string;
 }
 
+export type NativeVoiceId =
+  | 'auto'
+  | 'abena_twi_lite'
+  | 'abena_twi_medium'
+  | 'abena_twi_high'
+  | 'ama_twi_medium'
+  | 'yaa_twi_medium'
+  | 'kofi_twi_medium'
+  | 'kofi_twi_high'
+  | 'maame_fante_medium'
+  | 'maame_fante_high'
+  | 'mawuli_ewe';
+
 export interface TTSConfig {
-  speed: number;       // 0.5 - 1.5
-  pitch: number;       // 0.6 - 1.6
+  speed: number;       // 0.6 - 1.4
+  pitch: number;       // 0.7 - 1.5
   volume: number;      // 0 - 1
   voiceGender: 'female' | 'male' | 'child';
-  engineMode: 'browser-speech' | 'offline-formant';
+  nativeVoice: NativeVoiceId;
+  voiceQuality: 'fast' | 'studio';
+  engineMode: 'ghana-neural' | 'browser-speech' | 'offline-formant';
   repeatPhrase: boolean;
   speakEnglishSubtitle?: boolean;
+}
+
+export interface AudioEngineState {
+  isSpeaking: boolean;
+  isSynthesizing: boolean;
+  activeProvider: string | null;
+  activeVoice: string | null;
 }
 
 export interface AccessibilitySettings {

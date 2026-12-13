@@ -13,6 +13,7 @@ import {
   AACCategory,
   AACTile,
   AccessibilitySettings,
+  AudioEngineState,
   GhanaianLanguage,
   TTSConfig,
   WorkspaceView
@@ -22,16 +23,19 @@ import { SUPPORTED_LANGUAGES } from './data/languages';
 import { voiceBankingService } from './services/voiceBanking';
 import { audioEngine } from './services/audioEngine';
 
-const PREFERENCES_STORAGE_KEY = 'yenkasa_preferences_v1';
+const PREFERENCES_STORAGE_KEY = 'yenkasa_preferences_v2';
+const LEGACY_PREFERENCES_KEY = 'yenkasa_preferences_v1';
 
 const DEFAULT_TTS_CONFIG: TTSConfig = {
   speed: 1.0,
   pitch: 1.0,
   volume: 1.0,
   voiceGender: 'female',
-  engineMode: 'browser-speech',
+  nativeVoice: 'auto',
+  voiceQuality: 'fast',
+  engineMode: 'ghana-neural',
   repeatPhrase: false,
-  speakEnglishSubtitle: true
+  speakEnglishSubtitle: false
 };
 
 const DEFAULT_ACCESSIBILITY: AccessibilitySettings = {
@@ -55,16 +59,18 @@ const VALID_LANGUAGES = new Set<GhanaianLanguage>(SUPPORTED_LANGUAGES.map(l => l
 
 function loadStoredPreferences(): StoredPreferences {
   try {
-    const raw = localStorage.getItem(PREFERENCES_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
+    const rawV2 = localStorage.getItem(PREFERENCES_STORAGE_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2);
       const lang: GhanaianLanguage = VALID_LANGUAGES.has(parsed?.currentLanguage)
         ? parsed.currentLanguage
         : 'twi-asante';
 
       const rawMode = parsed?.ttsConfig?.engineMode;
       const engineMode: TTSConfig['engineMode'] =
-        rawMode === 'offline-formant' ? 'offline-formant' : 'browser-speech';
+        rawMode === 'browser-speech' || rawMode === 'offline-formant'
+          ? rawMode
+          : 'ghana-neural';
 
       const rawTheme = parsed?.accessibility?.theme;
       const theme: AccessibilitySettings['theme'] =
@@ -77,6 +83,28 @@ function loadStoredPreferences(): StoredPreferences {
           ...(parsed?.ttsConfig || {}),
           engineMode
         },
+        accessibility: {
+          ...DEFAULT_ACCESSIBILITY,
+          ...(parsed?.accessibility || {}),
+          theme
+        }
+      };
+    }
+
+    // Migrate language & accessibility settings cleanly from v1 while upgrading to native neural TTS
+    const rawV1 = localStorage.getItem(LEGACY_PREFERENCES_KEY);
+    if (rawV1) {
+      const parsed = JSON.parse(rawV1);
+      const lang: GhanaianLanguage = VALID_LANGUAGES.has(parsed?.currentLanguage)
+        ? parsed.currentLanguage
+        : 'twi-asante';
+      const rawTheme = parsed?.accessibility?.theme;
+      const theme: AccessibilitySettings['theme'] =
+        rawTheme === 'dark' || rawTheme === 'high-contrast-yellow' ? rawTheme : 'light';
+
+      return {
+        currentLanguage: lang,
+        ttsConfig: DEFAULT_TTS_CONFIG,
         accessibility: {
           ...DEFAULT_ACCESSIBILITY,
           ...(parsed?.accessibility || {}),
@@ -125,7 +153,7 @@ export const App: React.FC = () => {
   );
   const [selectedCategory, setSelectedCategory] = useState<AACCategory>('all');
   const [sentenceTiles, setSentenceTiles] = useState<AACTile[]>([]);
-  const [isSpeaking, setIsSpeaking] = useState<boolean>(() => audioEngine.getSpeakingState());
+  const [audioState, setAudioState] = useState<AudioEngineState>(() => audioEngine.getState());
   const [activeScanIndex, setActiveScanIndex] = useState(0);
 
   const anyOverlayOpen = isEmergencyOpen || isSettingsOpen;
@@ -154,16 +182,37 @@ export const App: React.FC = () => {
     }
   }, [currentLanguage, ttsConfig, accessibility]);
 
-  // Live audio speaking subscription
+  // Subscribe to live audio speaking & synthesizing state
   useEffect(() => {
-    return audioEngine.subscribe(setIsSpeaking);
+    return audioEngine.subscribeState(setAudioState);
+  }, []);
+
+  // Quietly pre-warm Emergency SOS & top greetings into IndexedDB for instant <15ms native playback
+  useEffect(() => {
+    if (ttsConfig.engineMode !== 'ghana-neural') return;
+    const timer = window.setTimeout(() => {
+      audioEngine.prewarmCriticalPhrases(currentLanguage, ttsConfig);
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [
+    currentLanguage,
+    ttsConfig.engineMode,
+    ttsConfig.nativeVoice,
+    ttsConfig.voiceQuality,
+    ttsConfig.voiceGender
+  ]);
+
+  const handleLanguageChange = useCallback((lang: GhanaianLanguage) => {
+    setCurrentLanguage(lang);
+    // Reset explicit speaker override to Auto when switching dialect so the right native speaker is used
+    setTtsConfig(prev => (prev.nativeVoice === 'auto' ? prev : { ...prev, nativeVoice: 'auto' }));
   }, []);
 
   const handleCustomCardsChanged = useCallback(() => {
     setCustomTiles(voiceBankingService.getAsAACTiles());
   }, []);
 
-  // Unified tile activation: authentic voice clip or Ghanaian TTS + sentence bar + haptic
+  // Unified tile activation: authentic voice clip or Native Ghanaian Neural TTS + sentence bar + haptic
   const handleActivateTile = useCallback(
     (tile: AACTile) => {
       setSentenceTiles(prev => [...prev, tile]);
@@ -300,7 +349,6 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleKeyDown]);
 
-  // Scroll gently to top on studio view switch
   const handleChangeView = useCallback((view: WorkspaceView) => {
     setActiveView(view);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -322,13 +370,14 @@ export const App: React.FC = () => {
         {/* Minimal Precision Top Bar */}
         <Header
           currentLanguage={currentLanguage}
-          onLanguageChange={setCurrentLanguage}
+          onLanguageChange={handleLanguageChange}
           ttsConfig={ttsConfig}
           onOpenEmergency={() => setIsEmergencyOpen(true)}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onStopSpeaking={() => audioEngine.stop()}
           isSwitchScanningActive={accessibility.switchScanningEnabled}
-          isSpeaking={isSpeaking}
+          isSpeaking={audioState.isSpeaking}
+          isSynthesizing={audioState.isSynthesizing}
           theme={accessibility.theme}
         />
 
@@ -369,7 +418,7 @@ export const App: React.FC = () => {
               <motion.div key="speak" {...VIEW_TRANSITION}>
                 <TTSStudioModal
                   currentLanguage={currentLanguage}
-                  onLanguageChange={setCurrentLanguage}
+                  onLanguageChange={handleLanguageChange}
                   ttsConfig={ttsConfig}
                   onTTSConfigChange={setTtsConfig}
                   theme={accessibility.theme}

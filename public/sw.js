@@ -1,4 +1,4 @@
-const CACHE_NAME = 'yenkasa-offline-v3';
+const CACHE_NAME = 'yenkasa-offline-v4';
 const PRECACHE_URLS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -28,7 +28,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for HTML navigations so Vercel updates propagate cleanly while staying offline-safe
+  // Bypass /api/ routes — neural audio clips are persisted in IndexedDB by audioCache.ts
+  if (url.pathname.startsWith('/api/')) return;
+
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -44,7 +46,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for built static assets (JS, CSS, SVG, manifest)
   event.respondWith(
     caches.match(request).then((cachedResponse) => {
       const networkFetch = fetch(request)

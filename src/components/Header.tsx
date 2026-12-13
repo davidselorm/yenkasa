@@ -6,7 +6,8 @@ import {
   Square,
   SlidersHorizontal,
   ShieldAlert,
-  Check
+  Check,
+  Loader2
 } from 'lucide-react';
 import { AccessibilitySettings, GhanaianLanguage, TTSConfig } from '../types';
 import { SUPPORTED_LANGUAGES } from '../data/languages';
@@ -21,6 +22,7 @@ interface HeaderProps {
   onStopSpeaking: () => void;
   isSwitchScanningActive: boolean;
   isSpeaking: boolean;
+  isSynthesizing: boolean;
   theme: AccessibilitySettings['theme'];
 }
 
@@ -33,6 +35,7 @@ export const Header: React.FC<HeaderProps> = ({
   onStopSpeaking,
   isSwitchScanningActive,
   isSpeaking,
+  isSynthesizing,
   theme
 }) => {
   const [isDialectMenuOpen, setIsDialectMenuOpen] = useState(false);
@@ -74,7 +77,7 @@ export const Header: React.FC<HeaderProps> = ({
         }`}
       >
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          {/* Left: Minimal Brand Mark + Live Soundwave Pill */}
+          {/* Left: Minimal Brand Mark + Live Synthesizing / Speaking Pill */}
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-2.5 select-none">
               <div
@@ -107,13 +110,32 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             )}
 
-            {/* Animated Speaking Waveform / Instant Stop */}
-            <AnimatePresence>
-              {isSpeaking && (
+            {/* Live Native Voice Status Pill (Synthesizing -> Equalizer -> Stop) */}
+            <AnimatePresence mode="wait">
+              {isSynthesizing && !isSpeaking ? (
                 <motion.button
-                  initial={{ opacity: 0, scale: 0.85, x: -8 }}
+                  key="synthesizing"
+                  initial={{ opacity: 0, scale: 0.85, x: -6 }}
                   animate={{ opacity: 1, scale: 1, x: 0 }}
-                  exit={{ opacity: 0, scale: 0.85, x: -8 }}
+                  exit={{ opacity: 0, scale: 0.85, x: -6 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+                  onClick={onStopSpeaking}
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold transition shadow-sm ${
+                    isYellow
+                      ? 'bg-yellow-400 text-black'
+                      : 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'
+                  }`}
+                  title="Synthesizing native Ghanaian voice — tap to cancel"
+                >
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span className="hidden sm:inline">Voicing…</span>
+                </motion.button>
+              ) : isSpeaking ? (
+                <motion.button
+                  key="speaking"
+                  initial={{ opacity: 0, scale: 0.85, x: -6 }}
+                  animate={{ opacity: 1, scale: 1, x: 0 }}
+                  exit={{ opacity: 0, scale: 0.85, x: -6 }}
                   transition={{ type: 'spring', stiffness: 420, damping: 28 }}
                   onClick={onStopSpeaking}
                   className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold transition shadow-sm ${
@@ -142,7 +164,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="hidden sm:inline">Stop</span>
                   <Square className="w-2.5 h-2.5 fill-current" />
                 </motion.button>
-              )}
+              ) : null}
             </AnimatePresence>
           </div>
 
