@@ -10,7 +10,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Help me right now!',
     translations: {
       'twi-asante': 'Boa me ntɛm ara!',
-      'twi-akuapem': 'Boa me ntɛm ara!',
+      'twi-akuapem': 'Boa me ntɛm paa!',
       'fante': 'Boa me ntsɛmara!',
       'ga': 'Waami amrɔ nɛ!',
       'ewe': 'Kpe ɖe ŋunye enumake!',
@@ -18,8 +18,11 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     },
     phonetics: {
       'twi-asante': 'bwah mee n-tem ah-rah',
-      'ga': 'wah-mee ahm-rohn-neh',
-      'ewe': 'kpeh deh ngoon-yeh eh-noo-mah-keh'
+      'twi-akuapem': 'bwah mee n-tem pah',
+      'fante': 'bwah mee n-tsem-ah-rah',
+      'ga': 'wah-mee ahm-raw neh',
+      'ewe': 'kpeh deh ngoon-yeh eh-noo-mah-keh',
+      'dagbani': 'sawng mee yoh-mah'
     },
     quickCode: '911'
   },
@@ -31,7 +34,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'I fell down / I need assistance',
     translations: {
       'twi-asante': "M'ahwe fam, boa me!",
-      'twi-akuapem': "M'ahwe fam, boa me!",
+      'twi-akuapem': 'Mahwe ase, boa me!',
       'fante': "M'ahwe famu, boa me!",
       'ga': 'Minyɔ shi, waami!',
       'ewe': 'Mede anyi, kpe ɖe ŋunye!',
@@ -44,11 +47,11 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     icon: 'activity',
     category: 'emergency',
     colorKey: 'red',
-    english: "I cannot breathe well",
+    english: 'I cannot breathe well',
     translations: {
       'twi-asante': 'Mentumi nnye me home yie',
-      'twi-akuapem': 'Mentumi nnye me home yie',
-      'fante': 'Montumi nnye m’ahome yie',
+      'twi-akuapem': 'Mentumi nhome yiye',
+      'fante': "Montumi nnye m'ahome yie",
       'ga': 'Minyɛɛ mimu mumɔ jogbaŋŋ',
       'ewe': 'Nyemete ŋu le gbɔgbɔm nyuie o',
       'dagbani': 'N ku too vɔhimsa viɛnyɛla'
@@ -63,7 +66,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Stop that! Leave me alone',
     translations: {
       'twi-asante': 'Gyae me! Gyae saa!',
-      'twi-akuapem': 'Gyae me! Gyae saa!',
+      'twi-akuapem': 'Gyae me! Gyae saa ara!',
       'fante': 'Gyaa me! Gyaa dɛm!',
       'ga': 'Kpa kɛkɛ! Shi mi!',
       'ewe': 'Tɔ! Dzudzɔ na nye!',
@@ -81,16 +84,17 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Good Morning',
     translations: {
       'twi-asante': 'Mema wo akye',
-      'twi-akuapem': 'Mema wo akye',
+      'twi-akuapem': 'Maakye',
       'fante': 'Me kyea wo',
       'ga': 'Awula nyoŋmɔ / Oyiwala',
-      'ewe': 'Ndi na wò',
+      'ewe': 'Ŋdi na wò',
       'dagbani': 'Desiba'
     },
     phonetics: {
       'twi-asante': 'meh-mah woh ah-chyeh',
-      'ga': 'ah-woo-lah nyohn-moh',
-      'ewe': 'n-dee nah woh',
+      'twi-akuapem': 'mah-chyeh',
+      'ga': 'ah-woo-lah nyohng-maw',
+      'ewe': 'ng-dee nah woh',
       'dagbani': 'deh-see-bah'
     }
   },
@@ -102,7 +106,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Good Afternoon',
     translations: {
       'twi-asante': 'Mema wo aha',
-      'twi-akuapem': 'Mema wo aha',
+      'twi-akuapem': 'Maaha',
       'fante': 'Me ma wo aha',
       'ga': 'Mane oyiwala',
       'ewe': 'Ŋdɔ na wò',
@@ -117,7 +121,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Good Evening',
     translations: {
       'twi-asante': 'Mema wo adwo',
-      'twi-akuapem': 'Mema wo adwo',
+      'twi-akuapem': 'Maadwo',
       'fante': 'Me ma wo adwo',
       'ga': 'Gbɛkɛ oyiwala',
       'ewe': 'Fiẽ na wò',
@@ -147,16 +151,17 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Thank you very much',
     translations: {
       'twi-asante': 'Medase pa ara',
-      'twi-akuapem': 'Medase pa ara',
+      'twi-akuapem': 'Meda wo ase paa',
       'fante': 'Medaase pii',
       'ga': 'Minge Oyiwala donn',
       'ewe': 'Akpe na wò ŋutɔ',
       'dagbani': 'M-pua pam / Naa'
     },
     phonetics: {
-      'twi-asante': 'meh-dah-see pah ah-rah',
+      'twi-asante': 'meh-dah-seh pah ah-rah',
+      'twi-akuapem': 'meh-dah woh ah-seh pah',
       'ga': 'meen-geh oh-yee-wah-lah don',
-      'ewe': 'ahk-peh nah woh ngoo-toh'
+      'ewe': 'ahk-peh nah woh ngoo-taw'
     }
   },
   {
@@ -167,11 +172,17 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Please / Excuse me',
     translations: {
       'twi-asante': 'Me paakyɛw',
-      'twi-akuapem': 'Me paakyɛw',
+      'twi-akuapem': 'Mepa wo kyɛw',
       'fante': 'Mepawkyɛw',
       'ga': 'Ofaine',
       'ewe': 'Meɖekuku',
       'dagbani': 'M-bɔri mi'
+    },
+    phonetics: {
+      'twi-asante': 'meh pah-chew',
+      'twi-akuapem': 'meh-pah woh chew',
+      'ga': 'oh-fah-ee-neh',
+      'ewe': 'meh-deh-koo-koo'
     }
   },
   {
@@ -182,7 +193,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'How are you doing?',
     translations: {
       'twi-asante': 'Wo ho te sɛn?',
-      'twi-akuapem': 'Wo ho te sɛn?',
+      'twi-akuapem': 'Wo ho te dɛn?',
       'fante': 'Wo ho tse dɛn?',
       'ga': 'Teŋ tɛŋ oyɔɔ?',
       'ewe': 'Aleke nte le wò me?',
@@ -197,7 +208,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'I am fine / All is well',
     translations: {
       'twi-asante': 'Me ho yɛ, asomdwoe',
-      'twi-akuapem': 'Me ho yɛ, asomdwoe',
+      'twi-akuapem': 'Me ho yɛ, asomdwee',
       'fante': 'Me ho yɛ, asomdwee',
       'ga': 'Miyɛ jogbaŋŋ, hejɔlɛ',
       'ewe': 'Meli nyuie, fafa le eme',
@@ -212,9 +223,9 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Yes',
     translations: {
       'twi-asante': 'Aane',
-      'twi-akuapem': 'Aane',
+      'twi-akuapem': 'Yiw',
       'fante': 'Nyew',
-      'ga': 'Hee / Hɛɛ',
+      'ga': 'Hɛɛ',
       'ewe': 'Ɛ̃ɛ̃',
       'dagbani': 'Iyi'
     }
@@ -227,10 +238,10 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'No',
     translations: {
       'twi-asante': 'Dabi',
-      'twi-akuapem': 'Dabi',
-      'fante': 'Oho / Dabi',
-      'ga': 'Dabi / Kpao',
-      'ewe': 'Ao / Gbeɖe',
+      'twi-akuapem': 'Daabi',
+      'fante': 'Oho',
+      'ga': 'Dabi',
+      'ewe': 'Ao',
       'dagbani': 'A-a'
     }
   },
@@ -244,7 +255,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Water to drink',
     translations: {
       'twi-asante': 'Nsuo a mɛnom',
-      'twi-akuapem': 'Nsuo a mɛnom',
+      'twi-akuapem': 'Nsu a mɛnom',
       'fante': 'Nsu a menom',
       'ga': 'Nu ni manu',
       'ewe': 'Tsi mano',
@@ -259,7 +270,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Chilled / Cold Water',
     translations: {
       'twi-asante': 'Nsuo nwunu',
-      'twi-akuapem': 'Nsuo nwunu',
+      'twi-akuapem': 'Nsu nwunu',
       'fante': 'Nsu nwun',
       'ga': 'Nu fɛɔɔ',
       'ewe': 'Tsi faafĩ',
@@ -273,8 +284,8 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     colorKey: 'orange',
     english: 'Waakye with Shito & Egg',
     translations: {
-      'twi-asante': 'Waakye ne shito ne kɔsʊa',
-      'twi-akuapem': 'Waakye ne shito ne kɔsʊa',
+      'twi-asante': 'Waakye ne shito ne kosua',
+      'twi-akuapem': 'Waakye ne shito ne kesua',
       'fante': 'Waakye na shito na nkesua',
       'ga': 'Waakye kɛ shito kɛ wolo',
       'ewe': 'Waakye kple shito kple azi',
@@ -304,7 +315,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Fufu and Light Soup / Abenkwan',
     translations: {
       'twi-asante': 'Fufu ne nkrakra / abenkwan',
-      'twi-akuapem': 'Fufu ne nkrakra / abenkwan',
+      'twi-akuapem': 'Fufuo ne nkrakra / abɛnkwan',
       'fante': 'Fufuw na nkrakra',
       'ga': 'Fufu kɛ wonu',
       'ewe': 'Fufu kple detsĩ',
@@ -319,7 +330,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Banku and Grilled Tilapia',
     translations: {
       'twi-asante': 'Banku ne Tilapia',
-      'twi-akuapem': 'Banku ne Tilapia',
+      'twi-akuapem': 'Banku ne apataa a wɔatoto',
       'fante': 'Banku na Tilapia',
       'ga': 'Banku kɛ Tilapia gbalamɔ',
       'ewe': 'Akple kple Tilapia mimie',
@@ -349,7 +360,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'I am hungry / I want to eat',
     translations: {
       'twi-asante': 'Kɔm de me, mepɛ aduane',
-      'twi-akuapem': 'Kɔm de me, mepɛ aduane',
+      'twi-akuapem': 'Ɔkɔm de me, mepɛ aduan',
       'fante': 'Kɔm dze me, mepɛ edziban',
       'ga': 'Hɔmɔ miiyemi, miitao niyenii',
       'ewe': 'Dɔ le wuyem, medi nuɖuɖu',
@@ -366,7 +377,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'I have a severe headache',
     translations: {
       'twi-asante': 'Me ti pae me dodo',
-      'twi-akuapem': 'Me ti pae me dodo',
+      'twi-akuapem': 'Me ti yɛ me yaw paa',
       'fante': 'Me tsir pae me papaapa',
       'ga': 'Miyiitso eegbami naakpa',
       'ewe': 'Ta le veyem ŋutɔ',
@@ -381,7 +392,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'My stomach / tummy hurts',
     translations: {
       'twi-asante': 'Me yafunu yɛ me ya',
-      'twi-akuapem': 'Me yafunu yɛ me ya',
+      'twi-akuapem': 'Me yafun yɛ me yaw',
       'fante': 'Me yafun yɛ me ya',
       'ga': 'Mimusɔŋ eedɔmi',
       'ewe': 'Dɔme le veyem',
@@ -396,7 +407,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'It is time for my medication',
     translations: {
       'twi-asante': 'Ɛberɛ aso sɛ menom aduro',
-      'twi-akuapem': 'Ɛberɛ aso sɛ menom aduro',
+      'twi-akuapem': 'Bere aso sɛ menom aduru',
       'fante': 'Aber aso dɛ menom edur',
       'ga': 'Be eshɛ ni manu tsofa',
       'ewe': 'Ɣeyiɣi ɖo be mano atike',
@@ -411,7 +422,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Call the doctor / nurse',
     translations: {
       'twi-asante': 'Frɛ dɔkota anaa nɛɛse no ma me',
-      'twi-akuapem': 'Frɛ dɔkota anaa nɛɛse no ma me',
+      'twi-akuapem': 'Frɛ oduruyɛfo anaa nɛɛse no ma me',
       'fante': 'Frɛ dɔketa anaa nɛɛse no ma me',
       'ga': 'Tsɛ dɔkita loo nɛɛsi lɛ ohalami',
       'ewe': 'Yɔ dɔketa alo dɔyɔla la nam',
@@ -426,7 +437,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'I feel dizzy / weak',
     translations: {
       'twi-asante': "M'ani so yɛ me tumm, ahoɔden asa",
-      'twi-akuapem': "M'ani so yɛ me tumm, ahoɔden asa",
+      'twi-akuapem': "M'ani so biribiri, m'ahoɔden asa",
       'fante': "M'anyi do yɛ me kusuu",
       'ga': 'Mihingmɛi huŋhuŋ, hegbalamɔ',
       'ewe': 'Ŋkume do biɖibiɖi, ŋusẽ vɔ lem',
@@ -440,9 +451,9 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     colorKey: 'blue',
     english: 'I need to rest and sleep',
     translations: {
-      'twi-asante': 'Mepɛ sɛ me kɔda gye m’ahome',
-      'twi-akuapem': 'Mepɛ sɛ me kɔda gye m’ahome',
-      'fante': 'Mepɛ dɛ mokɔda gye m’ahome',
+      'twi-asante': "Mepɛ sɛ me kɔda gye m'ahome",
+      'twi-akuapem': "Mepɛ sɛ mekɔda na magye m'ahome",
+      'fante': "Mepɛ dɛ mokɔda gye m'ahome",
       'ga': 'Miitao mawɔ koni majɔ mihe',
       'ewe': 'Medi be mamlɔ anyi aɖe ɖeɖi',
       'dagbani': 'M-bɔri ni n-gbihim biɛla'
@@ -458,7 +469,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'I need to use the washroom / toilet',
     translations: {
       'twi-asante': 'Mepɛ sɛ mekɔ agyananbea / tiafi',
-      'twi-akuapem': 'Mepɛ sɛ mekɔ agyananbea / tiafi',
+      'twi-akuapem': 'Mepɛ sɛ mekɔ agyanan / tiafi',
       'fante': 'Mepɛ dɛ mokɔ fie / agyananbea',
       'ga': 'Miitao maya kɔɔlet / tiafi',
       'ewe': 'Medi be mayi afɔɖiƒe / kɔdzi',
@@ -473,7 +484,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'I am feeling cold / cover me',
     translations: {
       'twi-asante': 'Awɔ de me, kata me so',
-      'twi-akuapem': 'Awɔ de me, kata me so',
+      'twi-akuapem': 'Awɔw de me, kata me so',
       'fante': 'Awɔw dze me, kata mo do',
       'ga': 'Fɛi miiyemi, ha amoo mi',
       'ewe': 'Vuvɔ le wuyem, tsɔ kɔnu tsyɔ dzinye',
@@ -488,7 +499,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'I feel very hot / turn on fan',
     translations: {
       'twi-asante': 'Ahuhuro de me, bue fan no',
-      'twi-akuapem': 'Ahuhuro de me, bue fan no',
+      'twi-akuapem': 'Ahuhuru de me, bue fan no',
       'fante': 'Hyehyew dze me, bue mframa adaka no',
       'ga': 'La miiyemi, tswaa fan lɛ',
       'ewe': 'Dzo le wuyem, si fan la',
@@ -503,7 +514,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Pass me my phone',
     translations: {
       'twi-asante': 'Fa me fon ma me',
-      'twi-akuapem': 'Fa me fon ma me',
+      'twi-akuapem': 'Fa me fon brɛ me',
       'fante': 'Fa me fon brɛ me',
       'ga': 'Ha mi mifone',
       'ewe': 'Tsɔ nye ka la nam',
@@ -520,7 +531,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Mate, I will alight here! Stop!',
     translations: {
       'twi-asante': 'Mate! Mesi ha! Gyina ha!',
-      'twi-akuapem': 'Mate! Mesi ha! Gyina ha!',
+      'twi-akuapem': 'Mate! Mesi wɔ ha! Gyina!',
       'fante': 'Kɔndɔktɔ! Mobi si ha! Gyina ha!',
       'ga': 'Mate! Makpɛ bi! Damɔ bi!',
       'ewe': 'Mate! Maɖi afisia! Tɔ ɖe afisia!',
@@ -528,7 +539,8 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     },
     phonetics: {
       'twi-asante': 'mah-tay! meh-see hah! jee-nah hah!',
-      'ga': 'mah-teh! mah-kpeh bee! dah-moh bee!'
+      'twi-akuapem': 'mah-tay! meh-see waw hah! jee-nah!',
+      'ga': 'mah-teh! mah-kpeh bee! dah-maw bee!'
     }
   },
   {
@@ -538,9 +550,9 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     colorKey: 'orange',
     english: 'Move a bit forward before stopping',
     translations: {
-      'twi-asante': 'Kɔ w’anim kakra',
-      'twi-akuapem': 'Kɔ w’anim kakra',
-      'fante': 'Kɔ w’enyim kakra',
+      'twi-asante': "Kɔ w'anim kakra",
+      'twi-akuapem': "Kɔ w'anim kakraa bi",
+      'fante': "Kɔ w'enyim kakra",
       'ga': 'Yaa hiɛ fioo',
       'ewe': 'Yi ŋgɔ vie',
       'dagbani': 'Chaŋ tooni biɛla'
@@ -554,7 +566,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'How much is the trotro fare?',
     translations: {
       'twi-asante': 'Sika no yɛ ahe?',
-      'twi-akuapem': 'Sika no yɛ ahe?',
+      'twi-akuapem': 'Ɛka no yɛ ahe?',
       'fante': 'Sika no yɛ ahen?',
       'ga': 'Shika lɛ enyɛ?',
       'ewe': 'Ga la nye nenie?',
@@ -584,7 +596,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'I have small money / exact change',
     translations: {
       'twi-asante': 'Mewɔ sika nketenkete pɛpɛɛpɛ',
-      'twi-akuapem': 'Mewɔ sika nketenkete pɛpɛɛpɛ',
+      'twi-akuapem': 'Mewɔ sika nketewa pɛpɛɛpɛ',
       'fante': 'Mowɔ sika ntsentsen pɛpɛɛpɛ',
       'ga': 'Miyɛ shika bibii pɛpɛɛpɛ',
       'ewe': 'Ga suewo le asinye pɛpɛɛpɛ',
@@ -601,7 +613,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'How much does this cost?',
     translations: {
       'twi-asante': 'Eyi boɔ yɛ ahe?',
-      'twi-akuapem': 'Eyi boɔ yɛ ahe?',
+      'twi-akuapem': 'Eyi bo yɛ ahe?',
       'fante': 'Iyi bo yɛ ahen?',
       'ga': 'Enɛ ji enyɛ?',
       'ewe': 'Esia nye nenie?',
@@ -616,7 +628,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Please discount or reduce the price',
     translations: {
       'twi-asante': 'Tee so kakra ma me, mepaakyɛw',
-      'twi-akuapem': 'Tee so kakra ma me, mepaakyɛw',
+      'twi-akuapem': 'Te so kakra ma me, mepa wo kyɛw',
       'fante': 'Tse do kakra ma me, mepawkyɛw',
       'ga': 'Gblaa nɔ fioo ohalami, ofaine',
       'ewe': 'Ɖe edzi vie nam meɖekuku',
@@ -631,7 +643,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Can I pay you via MTN MoMo / Telecel Cash?',
     translations: {
       'twi-asante': 'Metumi de Mobile Money (MoMo) atua?',
-      'twi-akuapem': 'Metumi de Mobile Money (MoMo) atua?',
+      'twi-akuapem': 'Metumi de Mobile Money (MoMo) atua ka?',
       'fante': 'Mobotum mede MoMo atua?',
       'ga': 'Mabaanyɛ makɛ MoMo awo?',
       'ewe': 'Mate ŋu aɖo MoMo na wòa?',
@@ -648,7 +660,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'Mother / Mom',
     translations: {
       'twi-asante': 'Maame / Ɛna',
-      'twi-akuapem': 'Maame / Ɛna',
+      'twi-akuapem': 'Maame / Me na',
       'fante': 'Maame / Naa',
       'ga': 'Awo / Mami',
       'ewe': 'Da / Dada / Nɔnye',
@@ -693,7 +705,7 @@ export const INITIAL_AAC_VOCABULARY: AACTile[] = [
     english: 'My Caregiver / Assistant',
     translations: {
       'twi-asante': 'Me boafo',
-      'twi-akuapem': 'Me boafo',
+      'twi-akuapem': 'Me hwɛfo / Me boafo',
       'fante': 'Me boafo',
       'ga': 'Miwaalɔ',
       'ewe': 'Kpedenunyetɔ',

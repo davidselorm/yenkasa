@@ -8,6 +8,31 @@
   }
 }
 
+/* Smooth lightweight fade-in for modals and phrase chips */
+@keyframes yenkasaFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-fade-in {
+  animation: yenkasaFadeIn 0.18s ease-out both;
+}
+
+/* Hide scrollbars cleanly for horizontal pill bars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 /* Accessibility Focus Rings for Switch Access & Keyboard Navigation */
 .switch-highlight {
   outline: 4px solid #f59e0b !important;
@@ -17,17 +42,63 @@
   transition: all 0.15s ease-in-out;
 }
 
-/* High Contrast Yellow on Black Theme */
+/* Comprehensive High Contrast Yellow on Black Theme (WCAG AAA) */
 .theme-high-contrast {
   --bg-main: #000000;
-  --text-main: #ffff00;
-  --card-bg: #111111;
-  --border-color: #ffff00;
+  --text-main: #fde047;
+  --card-bg: #0a0a0a;
+  --border-color: #facc15;
 }
 
 .theme-high-contrast body {
-  background-color: #000000;
-  color: #ffff00;
+  background-color: var(--bg-main);
+  color: var(--text-main);
+}
+
+.theme-high-contrast .hc-modal {
+  background-color: var(--bg-main) !important;
+  color: var(--text-main) !important;
+  border-color: var(--border-color) !important;
+  border-width: 2px !important;
+}
+
+.theme-high-contrast .hc-surface {
+  background-color: var(--card-bg) !important;
+  color: var(--text-main) !important;
+  border-color: var(--border-color) !important;
+}
+
+.theme-high-contrast .hc-input {
+  background-color: #000000 !important;
+  color: #fef08a !important;
+  border-color: var(--border-color) !important;
+}
+
+.theme-high-contrast .hc-modal h2,
+.theme-high-contrast .hc-modal h3,
+.theme-high-contrast .hc-modal h4,
+.theme-high-contrast .hc-modal label,
+.theme-high-contrast .hc-modal p,
+.theme-high-contrast .hc-modal span,
+.theme-high-contrast .hc-modal div {
+  border-color: var(--border-color);
+}
+
+.theme-high-contrast .hc-modal .text-slate-900,
+.theme-high-contrast .hc-modal .text-slate-800,
+.theme-high-contrast .hc-modal .text-slate-700,
+.theme-high-contrast .hc-modal .text-slate-600,
+.theme-high-contrast .hc-modal .text-slate-500,
+.theme-high-contrast .hc-modal .text-slate-400 {
+  color: #fde047 !important;
+}
+
+.theme-high-contrast ::-webkit-scrollbar-track {
+  background: #000000;
+}
+
+.theme-high-contrast ::-webkit-scrollbar-thumb {
+  background: #facc15;
 }
 
 /* Custom Scrollbars */

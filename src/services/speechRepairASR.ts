@@ -1,11 +1,20 @@
-import { DysarthricSample, DysarthriaProfile, GhanaianLanguage } from '../types';
+import { AcousticFeatures, DysarthricSample, DysarthriaProfile, GhanaianLanguage } from '../types';
 import { INITIAL_AAC_VOCABULARY } from '../data/aacVocabulary';
+
+export interface AcousticFrame {
+  energy: number;
+  spectralCentroid: number;
+  zeroCrossingRate: number;
+  pitchEstimate: number;
+}
 
 export interface RepairResult {
   matchedId: string;
   matchedText: string;
   english: string;
+  phonetic?: string;
   confidence: number; // 0 to 1
+  isCalibratedMatch: boolean;
   acousticMetrics: {
     energy: number;
     spectralCentroid: number;
@@ -32,7 +41,10 @@ class SpeechRepairASREngine {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_PROFILE);
       if (saved) {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        if (parsed && Array.isArray(parsed.calibratedSamples)) {
+          return parsed as DysarthriaProfile;
+        }
       }
     } catch (e) {
       console.warn('Could not load dysarthria profile from storage', e);
@@ -40,7 +52,7 @@ class SpeechRepairASREngine {
 
     return {
       id: 'default-profile',
-      userName: 'Kofi (Calibrated User)',
+      userName: 'Personal Profile',
       conditionType: 'dysarthria',
       sensitivity: 0.75,
       calibratedSamples: [],
@@ -57,20 +69,34 @@ class SpeechRepairASREngine {
     }
   }
 
+  public clearCalibration(): void {
+    this.saveProfile({
+      ...this.activeProfile,
+      calibratedSamples: [],
+      updatedAt: new Date().toISOString()
+    });
+  }
+
   public getProfile(): DysarthriaProfile {
     return this.activeProfile;
   }
 
   /**
-   * Start microphone capture and return Web Audio analyser node for visualizers
+   * Start microphone capture and return Web Audio analyser node for visualizers.
+   * Reuses a single AudioContext across captures to avoid exhausting browser limits.
    */
   public async startListening(): Promise<AnalyserNode> {
     if (this.isListening && this.analyser) {
       return this.analyser;
     }
 
-    const AudioCtxClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.audioCtx = new AudioCtxClass();
+    const AudioCtxClass =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+
+    if (!this.audioCtx || this.audioCtx.state === 'closed') {
+      this.audioCtx = new AudioCtxClass();
+    }
     if (this.audioCtx.state === 'suspended') {
       await this.audioCtx.resume();
     }
@@ -86,7 +112,7 @@ class SpeechRepairASREngine {
     const source = this.audioCtx.createMediaStreamSource(this.mediaStream);
     this.analyser = this.audioCtx.createAnalyser();
     this.analyser.fftSize = 1024;
-    this.analyser.smoothingTimeConstant = 0.8;
+    this.analyser.smoothingTimeConstant = 0.75;
 
     source.connect(this.analyser);
     this.isListening = true;
@@ -99,16 +125,21 @@ class SpeechRepairASREngine {
       this.mediaStream.getTracks().forEach(track => track.stop());
       this.mediaStream = null;
     }
+    this.analyser = null;
     if (this.audioCtx && this.audioCtx.state === 'running') {
-      this.audioCtx.suspend();
+      void this.audioCtx.suspend();
     }
     this.isListening = false;
   }
 
   /**
-   * Extract acoustic features from a captured audio buffer
+   * Extract instantaneous acoustic features from a single audio frame.
    */
-  public extractAcousticFeatures(timeData: Float32Array, freqData: Uint8Array, durationMs: number) {
+  public extractAcousticFeatures(
+    timeData: Float32Array,
+    freqData: Uint8Array,
+    durationMs: number
+  ): AcousticFeatures {
     // 1. RMS Energy
     let sumSquares = 0;
     for (let i = 0; i < timeData.length; i++) {
@@ -132,24 +163,76 @@ class SpeechRepairASREngine {
       num += i * freqData[i];
       denom += freqData[i];
     }
-    const spectralCentroid = denom > 0 ? (num / denom) * (this.audioCtx ? this.audioCtx.sampleRate / 2048 : 21.5) : 1000;
+    const binHz = this.audioCtx ? this.audioCtx.sampleRate / 1024 : 43.0;
+    const spectralCentroid = denom > 0 ? (num / denom) * binHz : 0;
 
     return {
       energy: Math.min(1, rmsEnergy * 5),
       spectralCentroid: Math.round(spectralCentroid),
       zeroCrossingRate: Math.round(zcr * 1000) / 1000,
-      pitchEstimate: Math.max(90, Math.min(350, Math.round(spectralCentroid * 0.15))),
+      pitchEstimate: spectralCentroid > 0 ? Math.max(90, Math.min(350, Math.round(spectralCentroid * 0.15))) : 120,
       durationMs
     };
   }
 
   /**
-   * Calibrate a target phrase for dysarthric acoustic pattern matching
+   * Aggregate all captured frames across a recording, isolating voiced segments
+   * above the noise floor so trailing silence at button-release does not ruin matching.
+   */
+  public aggregateFeatures(frames: AcousticFrame[], totalDurationMs: number): AcousticFeatures {
+    if (frames.length === 0) {
+      return {
+        energy: 0,
+        spectralCentroid: 0,
+        zeroCrossingRate: 0,
+        pitchEstimate: 120,
+        durationMs: totalDurationMs
+      };
+    }
+
+    let peakEnergy = 0;
+    for (const f of frames) {
+      if (f.energy > peakEnergy) peakEnergy = f.energy;
+    }
+
+    const activeThreshold = Math.max(0.03, peakEnergy * 0.25);
+    const activeFrames = frames.filter(f => f.energy >= activeThreshold);
+    const selected = activeFrames.length > 0 ? activeFrames : frames;
+
+    let weightSum = 0;
+    let weightedEnergy = 0;
+    let weightedCentroid = 0;
+    let weightedZcr = 0;
+    let weightedPitch = 0;
+
+    for (const f of selected) {
+      const w = Math.max(0.01, f.energy);
+      weightSum += w;
+      weightedEnergy += f.energy * w;
+      weightedCentroid += f.spectralCentroid * w;
+      weightedZcr += f.zeroCrossingRate * w;
+      weightedPitch += f.pitchEstimate * w;
+    }
+
+    const activeRatio = selected.length / frames.length;
+    const effectiveDurationMs = Math.max(120, Math.round(totalDurationMs * Math.max(0.3, activeRatio)));
+
+    return {
+      energy: Math.min(1, Math.round((weightedEnergy / weightSum) * 1000) / 1000),
+      spectralCentroid: Math.round(weightedCentroid / weightSum),
+      zeroCrossingRate: Math.round((weightedZcr / weightSum) * 1000) / 1000,
+      pitchEstimate: Math.round(weightedPitch / weightSum),
+      durationMs: effectiveDurationMs
+    };
+  }
+
+  /**
+   * Calibrate a target phrase for dysarthric acoustic pattern matching.
    */
   public addCalibrationSample(
     phraseId: string,
     targetPhrase: string,
-    acousticFeatures: DysarthricSample['acousticFeatures']
+    acousticFeatures: AcousticFeatures
   ): void {
     const newSample: DysarthricSample = {
       phraseId,
@@ -169,65 +252,76 @@ class SpeechRepairASREngine {
   }
 
   /**
-   * Repair dysarthric / distorted audio input and map to intended Ghanaian phrase
+   * Repair dysarthric / distorted vocal input and map to intended Ghanaian phrase.
    */
   public repairSpeech(
-    capturedFeatures: DysarthricSample['acousticFeatures'],
+    capturedFeatures: AcousticFeatures,
     currentLanguage: GhanaianLanguage
   ): RepairResult {
-    // 1. First compare against user's calibrated samples if available
-    let bestMatchId = 'greet-thank-you';
+    let bestMatchId = 'food-water';
     let highestScore = 0;
+    let isCalibratedMatch = false;
 
+    // 1. Compare against user's personal calibrated vocal samples
     if (this.activeProfile.calibratedSamples.length > 0) {
       for (const sample of this.activeProfile.calibratedSamples) {
-        // Acoustic distance calculation
         const energyDiff = Math.abs(capturedFeatures.energy - sample.acousticFeatures.energy);
-        const centroidDiff = Math.abs(capturedFeatures.spectralCentroid - sample.acousticFeatures.spectralCentroid) / 2000;
-        const zcrDiff = Math.abs(capturedFeatures.zeroCrossingRate - sample.acousticFeatures.zeroCrossingRate) * 5;
-        const durDiff = Math.abs(capturedFeatures.durationMs - sample.acousticFeatures.durationMs) / 1500;
+        const centroidDiff =
+          Math.abs(capturedFeatures.spectralCentroid - sample.acousticFeatures.spectralCentroid) / 2000;
+        const zcrDiff =
+          Math.abs(capturedFeatures.zeroCrossingRate - sample.acousticFeatures.zeroCrossingRate) * 4;
+        const durDiff =
+          Math.abs(capturedFeatures.durationMs - sample.acousticFeatures.durationMs) / 1500;
 
-        const compositeDistance = (energyDiff * 0.25) + (centroidDiff * 0.35) + (zcrDiff * 0.2) + (durDiff * 0.2);
-        const similarityScore = Math.max(0.1, 1 - compositeDistance);
+        const compositeDistance =
+          energyDiff * 0.25 + centroidDiff * 0.35 + zcrDiff * 0.15 + durDiff * 0.25;
+
+        const similarityScore = Math.max(0.05, Math.min(0.99, 1 - compositeDistance));
 
         if (similarityScore > highestScore) {
           highestScore = similarityScore;
           bestMatchId = sample.phraseId;
         }
       }
-    }
 
-    // 2. Fallback heuristic matching across Ghanaian AAC vocabulary if not calibrated
-    if (highestScore < 0.6) {
-      const candidates = INITIAL_AAC_VOCABULARY;
-      // Heuristic based on energy burst & duration
-      if (capturedFeatures.durationMs < 600) {
-        // Short response: Yes / No
-        bestMatchId = capturedFeatures.energy > 0.4 ? 'greet-yes' : 'greet-no';
-        highestScore = 0.82;
-      } else if (capturedFeatures.energy > 0.6 && capturedFeatures.spectralCentroid > 1800) {
-        // High energy emergency or call
-        bestMatchId = 'emg-help-now';
-        highestScore = 0.89;
-      } else if (capturedFeatures.durationMs > 1200) {
-        // Longer polite phrasing
-        bestMatchId = 'greet-thank-you';
-        highestScore = 0.78;
-      } else {
-        // Standard water/food need
-        bestMatchId = 'food-water';
-        highestScore = 0.74;
+      const matchThreshold = Math.max(0.45, 0.7 - this.activeProfile.sensitivity * 0.2);
+      if (highestScore >= matchThreshold) {
+        isCalibratedMatch = true;
       }
     }
 
-    const matchedCard = INITIAL_AAC_VOCABULARY.find(c => c.id === bestMatchId) || INITIAL_AAC_VOCABULARY[0];
-    const phraseText = matchedCard.translations[currentLanguage] || matchedCard.translations['twi-asante'];
+    // 2. Fallback heuristic matching if uncalibrated or low similarity
+    if (!isCalibratedMatch) {
+      if (capturedFeatures.durationMs < 650) {
+        bestMatchId = capturedFeatures.energy > 0.35 ? 'greet-yes' : 'greet-no';
+        highestScore = 0.62;
+      } else if (capturedFeatures.energy > 0.58 && capturedFeatures.spectralCentroid > 1600) {
+        bestMatchId = 'emg-help-now';
+        highestScore = 0.68;
+      } else if (capturedFeatures.durationMs > 1400) {
+        bestMatchId = 'greet-thank-you';
+        highestScore = 0.58;
+      } else if (capturedFeatures.spectralCentroid < 900) {
+        bestMatchId = 'food-hungry';
+        highestScore = 0.54;
+      } else {
+        bestMatchId = 'food-water';
+        highestScore = 0.56;
+      }
+    }
+
+    const matchedCard =
+      INITIAL_AAC_VOCABULARY.find(c => c.id === bestMatchId) || INITIAL_AAC_VOCABULARY[0];
+    const phraseText =
+      matchedCard.translations[currentLanguage] || matchedCard.translations['twi-asante'];
 
     return {
       matchedId: matchedCard.id,
       matchedText: phraseText,
       english: matchedCard.english,
-      confidence: Math.min(0.98, Math.max(0.65, highestScore)),
+      phonetic: matchedCard.phonetics?.[currentLanguage],
+      confidence: Math.round(highestScore * 100) / 100,
+      isCalibratedMatch,
       acousticMetrics: {
         energy: capturedFeatures.energy,
         spectralCentroid: capturedFeatures.spectralCentroid,
@@ -239,24 +333,27 @@ class SpeechRepairASREngine {
   }
 
   /**
-   * Conversational partner speech recognition (Speech-to-Text)
+   * Conversational partner speech recognition (Speech-to-Text).
+   * Returns a cleanup function that stops recognition immediately.
    */
   public listenPartnerSpeech(
     onResult: (transcript: string) => void,
-    onError: (err: string) => void
+    onError: (err: string) => void,
+    onEnd?: () => void
   ): () => void {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const SpeechRecognitionClass = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognitionClass) {
-      onError('Speech Recognition API not supported in this browser.');
+      onError('Voice transcription is not supported in this browser. Use the partner text box instead.');
+      onEnd?.();
       return () => {};
     }
 
     const recognition = new SpeechRecognitionClass();
     recognition.continuous = false;
-    recognition.interimResults = true;
-    recognition.lang = 'en-GH'; // English (Ghana) or local fallback
+    recognition.interimResults = false;
+    recognition.lang = 'en-GH';
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     recognition.onresult = (event: any) => {
@@ -266,21 +363,37 @@ class SpeechRepairASREngine {
           finalTranscript += event.results[i][0].transcript;
         }
       }
-      if (finalTranscript) {
-        onResult(finalTranscript);
+      if (finalTranscript.trim()) {
+        onResult(finalTranscript.trim());
       }
     };
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     recognition.onerror = (event: any) => {
-      onError(event.error);
+      if (event.error !== 'aborted') {
+        onError(
+          event.error === 'not-allowed'
+            ? 'Microphone permission was denied.'
+            : `Speech recognition error: ${event.error}`
+        );
+      }
     };
 
-    recognition.start();
+    recognition.onend = () => {
+      onEnd?.();
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      onError('Could not start speech recognition.');
+      onEnd?.();
+      return () => {};
+    }
 
     return () => {
       try {
-        recognition.stop();
+        recognition.abort();
       } catch {
         // ignore
       }

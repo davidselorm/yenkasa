@@ -1,4 +1,4 @@
-export type GhanaianLanguage = 
+export type GhanaianLanguage =
   | 'twi-asante'
   | 'twi-akuapem'
   | 'fante'
@@ -13,9 +13,11 @@ export interface LanguageInfo {
   dialect: string;
   region: string;
   sampleGreeting: string;
+  spokenSample: string;
+  sampleGreetingEnglish: string;
 }
 
-export type AACCategory = 
+export type AACCategory =
   | 'all'
   | 'greetings'
   | 'food'
@@ -34,7 +36,7 @@ export interface CategoryInfo {
   color: string;
 }
 
-export type FitzgeraldKeyColor = 
+export type FitzgeraldKeyColor =
   | 'yellow'  // People / Pronouns
   | 'green'   // Actions / Verbs
   | 'blue'    // Adjectives / Feelings / Needs
@@ -52,19 +54,22 @@ export interface AACTile {
   phonetics?: Partial<Record<GhanaianLanguage, string>>;
   quickCode?: string;
   isCustom?: boolean;
+  recordedAudioDataUrl?: string;
+}
+
+export interface AcousticFeatures {
+  energy: number;
+  spectralCentroid: number;
+  zeroCrossingRate: number;
+  pitchEstimate: number;
+  durationMs: number;
 }
 
 export interface DysarthricSample {
   phraseId: string;
   targetPhrase: string;
   timestamp: number;
-  acousticFeatures: {
-    energy: number;
-    spectralCentroid: number;
-    zeroCrossingRate: number;
-    pitchEstimate: number;
-    durationMs: number;
-  };
+  acousticFeatures: AcousticFeatures;
 }
 
 export interface DysarthriaProfile {
@@ -77,13 +82,13 @@ export interface DysarthriaProfile {
 }
 
 export interface TTSConfig {
-  speed: number;       // 0.6 - 1.4
-  pitch: number;       // 0.7 - 1.5
+  speed: number;       // 0.5 - 1.5
+  pitch: number;       // 0.6 - 1.6
   volume: number;      // 0 - 1
   voiceGender: 'female' | 'male' | 'child';
-  engineMode: 'hybrid-formant' | 'browser-speech' | 'cloud-api';
+  engineMode: 'browser-speech' | 'offline-formant';
   repeatPhrase: boolean;
-  speakEnglishSubtitle?: boolean; // Also speak English meaning for complete clarity
+  speakEnglishSubtitle?: boolean;
 }
 
 export interface AccessibilitySettings {

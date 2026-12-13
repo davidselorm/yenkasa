@@ -1,0 +1,20 @@
+{
+  "name": "Yenkasa (Yɛnkasa) — Ghanaian Assistive AAC",
+  "short_name": "Yenkasa",
+  "description": "Offline-capable assistive speech and AAC communication app for Ghanaian languages (Twi, Fante, Ga, Ewe, Dagbani).",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f8fafc",
+  "theme_color": "#006B3F",
+  "categories": ["accessibility", "medical", "utilities"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

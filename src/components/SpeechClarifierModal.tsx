@@ -1,18 +1,17 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { 
-  X, 
-  Mic, 
-  Square, 
-  Volume2, 
-  Activity, 
-  Sparkles, 
-  CheckCircle2, 
-  AlertCircle, 
-  SlidersHorizontal,
-  RefreshCw
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import {
+  X,
+  Mic,
+  Square,
+  Volume2,
+  Activity,
+  CheckCircle2,
+  AlertCircle,
+  RotateCcw
 } from 'lucide-react';
 import { GhanaianLanguage, TTSConfig } from '../types';
-import { speechRepairASR, RepairResult } from '../services/speechRepairASR';
+import { INITIAL_AAC_VOCABULARY } from '../data/aacVocabulary';
+import { speechRepairASR, RepairResult, AcousticFrame } from '../services/speechRepairASR';
 import { audioEngine } from '../services/audioEngine';
 
 interface SpeechClarifierModalProps {
@@ -21,6 +20,8 @@ interface SpeechClarifierModalProps {
   currentLanguage: GhanaianLanguage;
   ttsConfig: TTSConfig;
 }
+
+const CALIBRATION_TARGET_IDS = ['greet-yes', 'greet-no', 'greet-thank-you', 'food-water'] as const;
 
 export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
   isOpen,
@@ -32,6 +33,10 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
   const [repairResult, setRepairResult] = useState<RepairResult | null>(null);
   const [calibrationStep, setCalibrationStep] = useState<number>(0);
   const [isCalibrating, setIsCalibrating] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<{ type: 'info' | 'error' | 'success'; text: string } | null>(null);
+  const [calibratedCount, setCalibratedCount] = useState<number>(
+    () => speechRepairASR.getProfile().calibratedSamples.length
+  );
   const [liveAcoustics, setLiveAcoustics] = useState({
     energy: 0,
     spectralCentroid: 0,
@@ -42,17 +47,43 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
   const animationFrameRef = useRef<number | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const recordingStartTimeRef = useRef<number>(0);
+  const capturedFramesRef = useRef<AcousticFrame[]>([]);
 
-  // Calibration target phrases
-  const calibrationTargets = [
-    { id: 'greet-yes', label: 'Aane (Yes)' },
-    { id: 'greet-no', label: 'Dabi (No)' },
-    { id: 'greet-thank-you', label: 'Medase (Thank you)' },
-    { id: 'food-water', label: 'Nsuo (Water)' }
-  ];
+  // Dynamically localized calibration target phrases
+  const calibrationTargets = useMemo(() => {
+    return CALIBRATION_TARGET_IDS.map(id => {
+      const tile = INITIAL_AAC_VOCABULARY.find(t => t.id === id);
+      const local = tile?.translations[currentLanguage] || tile?.translations['twi-asante'] || id;
+      const english = tile?.english || id;
+      return {
+        id,
+        label: `${local} (${english})`
+      };
+    });
+  }, [currentLanguage]);
 
-  // Visualizer loop
-  const updateVisualizer = () => {
+  const stopRecordingResources = useCallback(() => {
+    speechRepairASR.stopListening();
+    analyserRef.current = null;
+    if (animationFrameRef.current !== null) {
+      cancelAnimationFrame(animationFrameRef.current);
+      animationFrameRef.current = null;
+    }
+    setIsRecording(false);
+  }, []);
+
+  // Stop microphone & animation loop immediately whenever modal closes or unmounts
+  useEffect(() => {
+    if (!isOpen) {
+      stopRecordingResources();
+    }
+    return () => {
+      stopRecordingResources();
+    };
+  }, [isOpen, stopRecordingResources]);
+
+  // Visualizer & frame accumulation loop
+  const updateVisualizer = useCallback(() => {
     if (!analyserRef.current || !canvasRef.current) return;
     const canvas = canvasRef.current;
     const ctx = canvas.getContext('2d');
@@ -65,26 +96,28 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
     analyserRef.current.getByteFrequencyData(dataArray);
     analyserRef.current.getFloatTimeDomainData(timeArray);
 
-    // Calculate real-time acoustics
-    const features = speechRepairASR.extractAcousticFeatures(timeArray, dataArray, 50);
-    setLiveAcoustics({
-      energy: features.energy,
-      spectralCentroid: features.spectralCentroid,
-      zeroCrossingRate: features.zeroCrossingRate
+    const frame = speechRepairASR.extractAcousticFeatures(timeArray, dataArray, 16);
+    capturedFramesRef.current.push({
+      energy: frame.energy,
+      spectralCentroid: frame.spectralCentroid,
+      zeroCrossingRate: frame.zeroCrossingRate,
+      pitchEstimate: frame.pitchEstimate
     });
 
-    // Draw canvas spectrum
+    setLiveAcoustics({
+      energy: frame.energy,
+      spectralCentroid: frame.spectralCentroid,
+      zeroCrossingRate: frame.zeroCrossingRate
+    });
+
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     const barWidth = (canvas.width / bufferLength) * 3.5;
-    let barHeight: number;
     let x = 0;
 
     for (let i = 0; i < bufferLength; i += 2) {
-      barHeight = (dataArray[i] / 255) * canvas.height;
-
-      // Gradient color based on frequency
-      const hue = (i / bufferLength) * 120 + 340; // Ghana rose to amber
+      const barHeight = (dataArray[i] / 255) * canvas.height;
+      const hue = (i / bufferLength) * 120 + 340;
       ctx.fillStyle = `hsl(${hue}, 85%, 55%)`;
       ctx.fillRect(x, canvas.height - barHeight, barWidth, barHeight);
 
@@ -93,84 +126,104 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
     }
 
     animationFrameRef.current = requestAnimationFrame(updateVisualizer);
-  };
+  }, []);
 
   const handleStartCapture = async () => {
+    setStatusMessage(null);
     try {
       const analyser = await speechRepairASR.startListening();
       analyserRef.current = analyser;
+      capturedFramesRef.current = [];
       recordingStartTimeRef.current = Date.now();
       setIsRecording(true);
       setRepairResult(null);
       animationFrameRef.current = requestAnimationFrame(updateVisualizer);
     } catch (err) {
       console.error('Microphone access denied or error:', err);
-      alert('Please allow microphone permissions to test Speech Repair.');
+      setStatusMessage({
+        type: 'error',
+        text: 'Microphone access was denied or unavailable. Please allow microphone permission in your browser.'
+      });
     }
   };
 
   const handleStopCapture = () => {
     if (!isRecording) return;
-    const durationMs = Date.now() - recordingStartTimeRef.current;
+    const durationMs = Math.max(100, Date.now() - recordingStartTimeRef.current);
 
-    if (analyserRef.current) {
+    // Ensure at least one final frame is captured if stop happened immediately
+    if (capturedFramesRef.current.length === 0 && analyserRef.current) {
       const bufferLength = analyserRef.current.frequencyBinCount;
       const dataArray = new Uint8Array(bufferLength);
       const timeArray = new Float32Array(bufferLength);
-
       analyserRef.current.getByteFrequencyData(dataArray);
       analyserRef.current.getFloatTimeDomainData(timeArray);
+      const fallbackFrame = speechRepairASR.extractAcousticFeatures(timeArray, dataArray, durationMs);
+      capturedFramesRef.current.push(fallbackFrame);
+    }
 
-      const features = speechRepairASR.extractAcousticFeatures(timeArray, dataArray, durationMs);
+    const aggregatedFeatures = speechRepairASR.aggregateFeatures(capturedFramesRef.current, durationMs);
+    stopRecordingResources();
 
-      if (isCalibrating) {
-        // Save to calibration profile
-        const currentTarget = calibrationTargets[calibrationStep];
-        speechRepairASR.addCalibrationSample(currentTarget.id, currentTarget.label, features);
+    if (aggregatedFeatures.energy < 0.015) {
+      setStatusMessage({
+        type: 'info',
+        text: 'Very quiet audio detected. Speak closer to the microphone and try again.'
+      });
+      return;
+    }
 
-        if (calibrationStep < calibrationTargets.length - 1) {
-          setCalibrationStep(prev => prev + 1);
-        } else {
-          setIsCalibrating(false);
-          setCalibrationStep(0);
-          alert('Dysarthria Calibration Complete! Your voice profile has been saved.');
-        }
+    if (isCalibrating) {
+      const currentTarget = calibrationTargets[calibrationStep];
+      speechRepairASR.addCalibrationSample(currentTarget.id, currentTarget.label, aggregatedFeatures);
+      setCalibratedCount(speechRepairASR.getProfile().calibratedSamples.length);
+
+      if (calibrationStep < calibrationTargets.length - 1) {
+        setCalibrationStep(prev => prev + 1);
+        setStatusMessage({
+          type: 'success',
+          text: `Saved sample for "${currentTarget.label}". Proceed to step ${calibrationStep + 2}.`
+        });
       } else {
-        // Run speech repair algorithm
-        const result = speechRepairASR.repairSpeech(features, currentLanguage);
-        setRepairResult(result);
-
-        // Automatically synthesize the repaired clean Ghanaian speech!
-        audioEngine.speak(result.matchedText, currentLanguage, ttsConfig);
+        setIsCalibrating(false);
+        setCalibrationStep(0);
+        setStatusMessage({
+          type: 'success',
+          text: 'Calibration complete! Your personal vocal profile has been saved.'
+        });
       }
-    }
+    } else {
+      const result = speechRepairASR.repairSpeech(aggregatedFeatures, currentLanguage);
+      setRepairResult(result);
 
-    speechRepairASR.stopListening();
-    if (animationFrameRef.current) {
-      cancelAnimationFrame(animationFrameRef.current);
+      void audioEngine.speak(
+        result.matchedText,
+        currentLanguage,
+        ttsConfig,
+        result.english,
+        result.phonetic
+      );
     }
-    setIsRecording(false);
   };
 
-  useEffect(() => {
-    return () => {
-      speechRepairASR.stopListening();
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
-    };
-  }, []);
+  const handleResetCalibration = () => {
+    speechRepairASR.clearCalibration();
+    setCalibratedCount(0);
+    setIsCalibrating(false);
+    setCalibrationStep(0);
+    setStatusMessage({
+      type: 'info',
+      text: 'Personal calibration profile cleared.'
+    });
+  };
 
   if (!isOpen) return null;
 
-  const currentProfile = speechRepairASR.getProfile();
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-fade-in">
+      <div className="hc-modal relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+        <div className="hc-surface flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
           <div className="flex items-center gap-2.5">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-rose-500 to-amber-500 flex items-center justify-center text-white">
               <Mic className="w-5 h-5" />
@@ -190,6 +243,7 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
 
           <button
             onClick={onClose}
+            aria-label="Close Speech Repair"
             className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-800 transition"
           >
             <X className="w-5 h-5" />
@@ -198,56 +252,85 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
 
         {/* Body content */}
         <div className="p-5 overflow-y-auto space-y-5">
-          
+          {/* Status Banner */}
+          {statusMessage && (
+            <div
+              className={`flex items-start gap-2 p-3 rounded-xl text-xs font-semibold border ${
+                statusMessage.type === 'error'
+                  ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-800'
+                  : statusMessage.type === 'success'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800'
+                  : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-800'
+              }`}
+            >
+              {statusMessage.type === 'error' ? (
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <span>{statusMessage.text}</span>
+            </div>
+          )}
+
           {/* Audio Visualizer Canvas */}
           <div className="relative w-full h-32 bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 flex items-center justify-center">
-            <canvas 
-              ref={canvasRef} 
-              width={600} 
-              height={128} 
+            <canvas
+              ref={canvasRef}
+              width={600}
+              height={128}
               className="w-full h-full object-cover"
             />
             {!isRecording && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/70 text-slate-400 text-xs gap-1.5 pointer-events-none">
                 <Activity className="w-6 h-6 text-amber-500 animate-pulse" />
-                <span>Microphone inactive. Press &ldquo;Hold to Speak&rdquo; below.</span>
+                <span>Microphone inactive. Press Start below to capture your vocal attempt.</span>
               </div>
             )}
           </div>
 
           {/* Real-time Acoustic Feature Metrics */}
           <div className="grid grid-cols-3 gap-2.5">
-            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-center">
-              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">RMS Energy</span>
+            <div className="hc-surface p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-center">
+              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                RMS Energy
+              </span>
               <div className="text-base font-extrabold text-amber-600 dark:text-amber-400 mt-0.5">
                 {(liveAcoustics.energy * 100).toFixed(0)}%
               </div>
             </div>
 
-            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-center">
-              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Spectral Centroid</span>
+            <div className="hc-surface p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-center">
+              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                Spectral Centroid
+              </span>
               <div className="text-base font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5">
                 {liveAcoustics.spectralCentroid} Hz
               </div>
             </div>
 
-            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-center">
-              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Zero Crossing</span>
+            <div className="hc-surface p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-center">
+              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                Zero Crossing
+              </span>
               <div className="text-base font-extrabold text-indigo-600 dark:text-indigo-400 mt-0.5">
                 {liveAcoustics.zeroCrossingRate}
               </div>
             </div>
           </div>
 
-          {/* Primary Action Button (Hold or Tap to Speak) */}
+          {/* Primary Action Button */}
           <div className="flex flex-col items-center gap-2">
             {!isRecording ? (
               <button
-                onClick={handleStartCapture}
+                onClick={() => void handleStartCapture()}
                 className="w-full py-4 rounded-2xl bg-gradient-to-r from-rose-600 via-amber-600 to-emerald-600 hover:from-rose-700 hover:to-emerald-700 text-white font-black text-base sm:text-lg shadow-lg flex items-center justify-center gap-2.5 transition active:scale-98"
               >
-                <Mic className="w-6 h-6 animate-bounce" />
-                <span>{isCalibrating ? `Record Sample: ${calibrationTargets[calibrationStep].label}` : 'Start Dysarthric Speech Capture'}</span>
+                <Mic className="w-6 h-6" />
+                <span>
+                  {isCalibrating
+                    ? `Record Sample: ${calibrationTargets[calibrationStep].label}`
+                    : 'Start Dysarthric Speech Capture'}
+                </span>
               </button>
             ) : (
               <button
@@ -255,24 +338,26 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
                 className="w-full py-4 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-black text-base sm:text-lg shadow-lg flex items-center justify-center gap-2.5 transition active:scale-98 animate-pulse"
               >
                 <Square className="w-6 h-6 fill-white" />
-                <span>Stop & Run Speech Repair</span>
+                <span>Stop &amp; Run Speech Repair</span>
               </button>
             )}
             <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              Speak or make your vocal attempt. The algorithm matches your phonetic formants.
+              Speak or make your vocal attempt. Full-utterance vocal energy and formant profile are analyzed.
             </span>
           </div>
 
           {/* Speech Repair Result Box */}
           {repairResult && (
-            <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border-2 border-emerald-400 dark:border-emerald-600 space-y-3 animate-in fade-in slide-in-from-bottom-2">
-              <div className="flex items-center justify-between">
+            <div className="hc-surface p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border-2 border-emerald-400 dark:border-emerald-600 space-y-3 animate-fade-in">
+              <div className="flex items-center justify-between flex-wrap gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-black uppercase text-emerald-800 dark:text-emerald-300">
                   <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                  Repaired Speech Match Found
+                  {repairResult.isCalibratedMatch
+                    ? 'Personal Calibration Match'
+                    : 'Acoustic Heuristic Match'}
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-200 dark:bg-emerald-900 text-emerald-900 dark:text-emerald-100">
-                  {(repairResult.confidence * 100).toFixed(0)}% Confidence
+                  {(repairResult.confidence * 100).toFixed(0)}% Match Score
                 </span>
               </div>
 
@@ -287,54 +372,79 @@ export const SpeechClarifierModal: React.FC<SpeechClarifierModalProps> = ({
                 </div>
 
                 <button
-                  onClick={() => audioEngine.speak(repairResult.matchedText, currentLanguage, ttsConfig)}
+                  onClick={() =>
+                    void audioEngine.speak(
+                      repairResult.matchedText,
+                      currentLanguage,
+                      ttsConfig,
+                      repairResult.english,
+                      repairResult.phonetic
+                    )
+                  }
                   className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow transition active:scale-95"
                 >
                   <Volume2 className="w-4 h-4" />
                   <span>Replay</span>
                 </button>
               </div>
+
+              {!repairResult.isCalibratedMatch && (
+                <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+                  Tip: Calibrate your voice below for accurate matching to your personal vocal patterns.
+                </p>
+              )}
             </div>
           )}
 
           {/* Calibration Profile Section */}
-          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 space-y-3">
-            <div className="flex items-center justify-between">
+          <div className="hc-surface p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
               <div>
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                   Personal Dysarthria Calibration
                 </h4>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {currentProfile.calibratedSamples.length} of 4 target sound samples saved
+                  {calibratedCount} of {calibrationTargets.length} target sound samples saved
                 </p>
               </div>
 
-              <button
-                onClick={() => {
-                  setIsCalibrating(!isCalibrating);
-                  setCalibrationStep(0);
-                }}
-                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 transition"
-              >
-                {isCalibrating ? 'Cancel Calibration' : 'Recalibrate Profile'}
-              </button>
+              <div className="flex items-center gap-2">
+                {calibratedCount > 0 && !isCalibrating && (
+                  <button
+                    onClick={handleResetCalibration}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+                    title="Clear saved calibration samples"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setIsCalibrating(!isCalibrating);
+                    setCalibrationStep(0);
+                    setStatusMessage(null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 transition"
+                >
+                  {isCalibrating ? 'Cancel Calibration' : 'Calibrate Voice'}
+                </button>
+              </div>
             </div>
 
             {isCalibrating && (
               <div className="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-300 dark:border-amber-700 text-xs space-y-1">
                 <span className="font-bold text-amber-800 dark:text-amber-200">
-                  Step {calibrationStep + 1} of 4:
+                  Step {calibrationStep + 1} of {calibrationTargets.length}:
                 </span>
                 <p className="text-amber-700 dark:text-amber-300">
-                  Click the big button above and speak your best vocal approximation for:{' '}
+                  Click the button above and speak your best vocal approximation for:{' '}
                   <strong>{calibrationTargets[calibrationStep].label}</strong>
                 </p>
               </div>
             )}
           </div>
-
         </div>
-
       </div>
     </div>
   );

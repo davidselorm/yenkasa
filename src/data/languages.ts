@@ -1,4 +1,4 @@
-import { GhanaianLanguage, LanguageInfo, CategoryInfo, AACCategory } from '../types';
+import { LanguageInfo, CategoryInfo } from '../types';
 
 export const SUPPORTED_LANGUAGES: LanguageInfo[] = [
   {
@@ -7,7 +7,9 @@ export const SUPPORTED_LANGUAGES: LanguageInfo[] = [
     localName: 'Asante Twi',
     dialect: 'Akan (Ashanti)',
     region: 'Ashanti, Ahafo & Eastern Regions',
-    sampleGreeting: 'Mema wo akye (Good Morning)'
+    sampleGreeting: 'Mema wo akye',
+    spokenSample: 'Mema wo akye',
+    sampleGreetingEnglish: 'Good Morning'
   },
   {
     id: 'twi-akuapem',
@@ -15,7 +17,9 @@ export const SUPPORTED_LANGUAGES: LanguageInfo[] = [
     localName: 'Akuapem Twi',
     dialect: 'Akan (Akuapem Ridge)',
     region: 'Eastern Region (Akropong, Aburi)',
-    sampleGreeting: 'Mema wo akye (Good Morning)'
+    sampleGreeting: 'Maakye, wo ho te dɛn?',
+    spokenSample: 'Maakye, wo ho te dɛn?',
+    sampleGreetingEnglish: 'Good morning, how are you?'
   },
   {
     id: 'fante',
@@ -23,7 +27,9 @@ export const SUPPORTED_LANGUAGES: LanguageInfo[] = [
     localName: 'Mfantse',
     dialect: 'Akan (Coastal)',
     region: 'Central & Western Regions (Cape Coast, Takoradi)',
-    sampleGreeting: 'Me ma wo akye / Me kyea wo'
+    sampleGreeting: 'Me kyea wo, wo ho tse dɛn?',
+    spokenSample: 'Me kyea wo, wo ho tse dɛn?',
+    sampleGreetingEnglish: 'I greet you, how are you?'
   },
   {
     id: 'ga',
@@ -31,7 +37,9 @@ export const SUPPORTED_LANGUAGES: LanguageInfo[] = [
     localName: 'Gã',
     dialect: 'Kwa (Accra Plains)',
     region: 'Greater Accra (Accra, Tema, Osu, Jamestown)',
-    sampleGreeting: 'Minge Oyiwala donn / Awula nyoŋmɔ'
+    sampleGreeting: 'Oyiwala donn, baa jogbaŋŋ',
+    spokenSample: 'Oyiwala donn, baa jogbaŋŋ',
+    sampleGreetingEnglish: 'Thank you, welcome'
   },
   {
     id: 'ewe',
@@ -39,7 +47,9 @@ export const SUPPORTED_LANGUAGES: LanguageInfo[] = [
     localName: 'Èʋegbe',
     dialect: 'Gbe language group',
     region: 'Volta Region (Ho, Keta, Aflao, Hohoe)',
-    sampleGreeting: 'Ndi na wò / Ŋdi na mi'
+    sampleGreeting: 'Ŋdi na wò',
+    spokenSample: 'Ŋdi na wò',
+    sampleGreetingEnglish: 'Good Morning'
   },
   {
     id: 'dagbani',
@@ -47,7 +57,9 @@ export const SUPPORTED_LANGUAGES: LanguageInfo[] = [
     localName: 'Dagbanli',
     dialect: 'Gur (Mole-Dagbani)',
     region: 'Northern Region (Tamale, Yendi)',
-    sampleGreeting: 'Desiba / Antire'
+    sampleGreeting: 'Desiba, alaafee bɛni',
+    spokenSample: 'Desiba, alaafee bɛni',
+    sampleGreetingEnglish: 'Good morning, hope you are well'
   }
 ];
 
@@ -71,7 +83,7 @@ export const AAC_CATEGORIES: CategoryInfo[] = [
     englishName: 'Emergency / Safety',
     name: {
       'twi-asante': 'Ntɛmntɛm / Ahoɔhiahia',
-      'twi-akuapem': 'Ntɛmntɛm / Ahoɔhiahia',
+      'twi-akuapem': 'Ntɛm / Ahoɔhia',
       'fante': 'Ntsɛm / Ahoɔhia',
       'ga': 'Oya oya / Gbefaŋ',
       'ewe': 'Kaba kaba / Dɔmedzoe',
@@ -99,7 +111,7 @@ export const AAC_CATEGORIES: CategoryInfo[] = [
     englishName: 'Food & Drinks',
     name: {
       'twi-asante': 'Aduane & Nsuo',
-      'twi-akuapem': 'Aduane & Nsuo',
+      'twi-akuapem': 'Aduan & Nsu',
       'fante': 'Edziban & Nsu',
       'ga': 'Niyelii & Nu',
       'ewe': 'Nuɖuɖu & Tsi',
@@ -127,7 +139,7 @@ export const AAC_CATEGORIES: CategoryInfo[] = [
     englishName: 'Daily Needs & Wants',
     name: {
       'twi-asante': 'Nneɛma a Me Hia',
-      'twi-akuapem': 'Nneɛma a Me Hia',
+      'twi-akuapem': 'Nneɛma a Mehia',
       'fante': 'Ndzɛmba a Me Hia',
       'ga': 'Nibii ni Me Hia',
       'ewe': 'Nusiawo mehiã',
@@ -141,7 +153,7 @@ export const AAC_CATEGORIES: CategoryInfo[] = [
     englishName: 'Trotro & Places',
     name: {
       'twi-asante': 'Trotro & Akwantuo',
-      'twi-akuapem': 'Trotro & Akwantuo',
+      'twi-akuapem': 'Trotro & Akwantu',
       'fante': 'Trotro & Akwantukɔ',
       'ga': 'Trotro & Gbɛfaa',
       'ewe': 'Trotro & Mɔzɔzɔ',
